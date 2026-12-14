@@ -75,7 +75,38 @@ test('createEncryptedBackup exports an encrypted 0600 backup and refuses plainte
     assert.equal(existsSync(bak.file), true)
     assert.equal(statSync(bak.file).mode & 0o777, 0o600)
     const parsed = JSON.parse(readFileSync(bak.file, 'utf8'))
-    assert.equal(isEnvelope(parsed), true)
+    assert.equal(parsed.format, 'levels-sqlite-backup')
+    assert.deepEqual(bak.profiles, ['default'])
+    assert.equal(isEnvelope(parsed.profiles.default.state), true)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('createEncryptedBackup includes every app_state row, keeping linked plaintext flagged and refusing other plaintext vaults', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'levels-bak-all-'))
+  const outDir = path.join(dir, 'backups')
+  mkdirSync(outDir, { recursive: true })
+  try {
+    const dbPath = sqliteFileFor(dir)
+    const { envelope } = await createEnvelope('strong-pass-123', JSON.stringify({ version: 4, accounts: [] }))
+    const linked = { version: 1, accounts: [{ id: 'a1' }], transactions: [{ id: 't1' }, { id: 't2' }] }
+    saveSqliteState(dbPath, 'default', envelope)
+    saveSqliteState(dbPath, 'default:linked', linked)
+
+    const bak = createEncryptedBackup({ dataDir: dir, outDir })
+    assert.deepEqual(bak.profiles, ['default', 'default:linked'])
+    assert.equal(bak.containsPlaintextLinkedData, true)
+    assert.deepEqual(bak.plaintextProfiles, ['default:linked'])
+    assert.equal(statSync(bak.file).mode & 0o777, 0o600)
+    const parsed = JSON.parse(readFileSync(bak.file, 'utf8'))
+    assert.equal(isEnvelope(parsed.profiles.default.state), true)
+    assert.equal(parsed.profiles['default:linked'].plaintext, true)
+    assert.deepEqual(parsed.profiles['default:linked'].state, linked)
+
+    // A non-linked profile stored in plaintext must still be refused.
+    saveSqliteState(dbPath, 'other', { version: 4, accounts: [] })
+    assert.throws(() => createEncryptedBackup({ dataDir: dir, outDir }), /not encrypted/i)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
