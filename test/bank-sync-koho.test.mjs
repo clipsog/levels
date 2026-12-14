@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { validateSync } from '../server/linked.mjs'
+import { mergeLinked, validateSync } from '../server/linked.mjs'
 import {
   buildLinkedPayload,
   dedupeTransactions,
@@ -223,6 +223,43 @@ test('printBalanceProbe shows the parent context that identifies each amount', (
   assert.match(out, /Spendable balance/)
   assert.match(out, /no standalone amounts found/)
   assert.doesNotMatch(out, /\$1/)
+})
+
+test('KOHO re-sync is idempotent and preserves user category overrides by stable id', () => {
+  const accounts = [normalizeKohoAccount({ id: 'koho:spending', name: 'Koho Spending', balanceText: '$1,234.56' }, 0)]
+  const rows = [
+    parseKohoRowText('Flowave Digital\n1:28 PM • Nov 20 • Bills and Services\n$45.00'),
+    parseKohoRowText('KOHO Save Interest\n8:07 PM • Nov 30 • Interest\n+$0.87'),
+  ]
+  const txs1 = rows.map((r) => normalizeKohoTransaction(r, 'koho:spending')).filter(Boolean)
+  const payload1 = buildLinkedPayload({
+    accounts,
+    transactions: txs1,
+    windowFrom: '2026-11-01',
+    windowTo: '2026-12-06',
+    syncedAt: '2026-12-06T12:00:00.000Z',
+  })
+  const first = mergeLinked(null, { ...payload1, scope: 'institution' })
+  assert.equal(first.transactions.length, 2)
+
+  // User sets a category override on the first transaction id inside their encrypted State.
+  const txOverrides = { [txs1[0].id]: 'Subscriptions' }
+
+  // Second sync returns the exact same transactions from KOHO.
+  const txs2 = rows.map((r) => normalizeKohoTransaction(r, 'koho:spending')).filter(Boolean)
+  const payload2 = buildLinkedPayload({
+    accounts,
+    transactions: txs2,
+    windowFrom: '2026-11-01',
+    windowTo: '2026-12-07',
+    syncedAt: '2026-12-07T12:00:00.000Z',
+  })
+  const second = mergeLinked(first, { ...payload2, scope: 'institution' })
+  assert.equal(second.transactions.length, 2)
+  assert.equal(second.history.at(-1).added, 0)
+  // The re-synced transaction keeps the identical id, so the override still resolves.
+  const resynced = second.transactions.find((t) => t.name === 'Flowave Digital')
+  assert.equal(txOverrides[resynced.id], 'Subscriptions')
 })
 
 
