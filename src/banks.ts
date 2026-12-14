@@ -1,0 +1,86 @@
+/**
+ * Banks Levels can connect to (GET /api/banks) and the actions on one bank:
+ * connect / sign in again (a visible window opens on the bank's own sign-in page),
+ * sync now (headless), and disconnect. Every call goes to the local Levels server only.
+ */
+const HDR = { 'x-levels': '1' }
+
+export type BankInfo = {
+  id: string
+  name: string
+  loginUrl: string
+  tuned: boolean
+  beta: boolean
+  status: string
+  connected: boolean
+  hasProfile: boolean
+  learned: boolean
+  accounts: number
+  lastSync: string | null
+  lastResult: { at: string | null; ok: boolean; code: string | null } | null
+  needsSignIn: boolean
+  running: boolean
+  headed: boolean
+  progress: { phase: string; message: string; at: string } | null
+}
+
+type Resp = { status: number; data: Record<string, unknown> }
+
+async function call(method: string, url: string, body?: unknown): Promise<Resp> {
+  try {
+    const res = await fetch(url, {
+      method,
+      headers: body ? { ...HDR, 'content-type': 'application/json' } : HDR,
+      body: body ? JSON.stringify(body) : undefined,
+    })
+    let data: Record<string, unknown> = {}
+    try {
+      data = await res.json()
+    } catch {
+      /* empty */
+    }
+    return { status: res.status, data }
+  } catch {
+    return { status: 0, data: { error: 'Levels server is not reachable.' } }
+  }
+}
+
+export async function fetchBanks(): Promise<BankInfo[] | null> {
+  const r = await call('GET', '/api/banks')
+  return r.status === 200 && Array.isArray(r.data.banks) ? (r.data.banks as BankInfo[]) : null
+}
+
+function runError(r: Resp): string | null {
+  if (r.status === 200 && r.data.ok === true) return null
+  return String(r.data.error ?? `Request failed (${r.status}).`)
+}
+
+/** Opens a window on the bank's real sign-in page; you sign in (with 2FA), Levels learns the pages and syncs. */
+export async function connectBank(id: string): Promise<string | null> {
+  return runError(await call('POST', '/api/bank-sync/run', { bank: id, headed: true }))
+}
+
+export async function syncBank(id: string): Promise<string | null> {
+  return runError(await call('POST', '/api/bank-sync/run', { bank: id, headed: false }))
+}
+
+export async function disconnectBank(id: string, removeData: boolean): Promise<string | null> {
+  const r = await call('DELETE', `/api/banks/${encodeURIComponent(id)}`, { confirm: id, removeData })
+  return runError(r)
+}
+
+/** Two-letter badge text for a bank (no logos are downloaded). */
+export function monogram(name: string): string {
+  const words = name.replace(/[^A-Za-zÀ-ÿ ]/g, ' ').split(/\s+/).filter(Boolean)
+  // Acronym names (TD, RBC, BMO, CIBC) keep their letters.
+  if (words[0] && /^[A-Z]{2,4}$/.test(words[0])) return words[0]
+  if (words.length >= 2) return (words[0][0] + words[1][0]).toUpperCase()
+  return (words[0] ?? '?').slice(0, 2).toUpperCase()
+}
+
+const TONES = ['#4c9bff', '#3ddc7a', '#f2b54a', '#c08bff', '#ff8a65', '#4dd0e1', '#f06292']
+export function toneOf(id: string): string {
+  let h = 0
+  for (const c of id) h = (h * 31 + c.charCodeAt(0)) >>> 0
+  return TONES[h % TONES.length]
+}
