@@ -1,0 +1,943 @@
+/**
+ * KOHO provider for the local bank sync (scripts/bank-sync/providers/koho.mjs).
+ * Moved here unchanged from scripts/bank-sync/koho.mjs (which now re-exports this
+ * file). The standard provider object is the default export at the bottom.
+ * Built from the real /transactions page (discover run 2026-12-06, 55 elements):
+ * - After login KOHO lands on /transactions (the Spending account). Nav: Spending
+ *   /transactions, Savings /savings. "Latest activity" rows are <button class="rounded-8 group">
+ *   with 3 lines of text: name / "8:07 PM • Nov 30 • Interest" / "$12.34" or "+$12.34".
+ * - Sign rule (established by the discover output, not guessed): money OUT is shown
+ *   as a plain "$12.34", money IN as "+$12.34". There is no minus sign on the page.
+ * - Dates have no year ("Nov 30") — the year is inferred (current year, minus one if future).
+ * - The third segment of the middle line is KOHO's own category (Retail, Bills and Services,
+ *   Interest, Other, Entertainment) and is mapped to Plaid primaries.
+ * - Second discover run (2026-12-06, auto, 3 pages): the Spending balance lives in
+ *   the "Spendable balance" card (div.rounded-12.bg-surface-default); the amount is
+ *   read from the card text, anchored to the label, so a hidden balance is skipped
+ *   rather than mistaken for a transaction amount. The Savings balance is still
+ *   unidentified — the /savings page shows Interest earned / Vault / RoundUps amounts
+ *   but no clear main-balance element — so Savings is skipped until the balance probe
+ *   in the discover output pins it down. Accounts are pages, not rows: Spending
+ *   /transactions, Savings /savings; full activity is /transactions/history.
+ * - The history page renders rows lazily (the auto capture found none on first paint)
+ *   and has a month selector, so it may be month-scoped; the sync scrolls to load
+ *   rows and the dry-run prints the fetched date range, which settles the question.
+ * - Balance unreadable != account dropped: an account whose balance cannot be read
+ *   (hidden balance, missing selector) still syncs its transactions; the payload
+ *   carries its last known balance forward (recorded in the run log), because the
+ *   server REPLACES stored accounts with the payload — omitting the account would
+ *   delete its card from the UI. If the balance is hidden, the adapter tries the
+ *   "Show balance" toggle, reads, then re-hides it. Diagnostics are booleans only.
+ * - Sessions are short-lived: a fresh launch landed on login.koho.ca ~12 min after
+ *   the last sign-in, with a clean shutdown in between. The --session probe reports
+ *   the KOHO cookies (names + expiry, never values) and the login form, so the
+ *   lifetime and any "remember me" option can be read off instead of guessed.
+ * - Selectors live in data/bank-sync/koho-selectors.json (from the real structure).
+ *   Normal runs refuse to start without that file.
+ *
+ * The adapter never types a password, never stores one, and never logs balances
+ * or account numbers. Counts only.
+ */
+import { createInterface } from 'node:readline'
+import path from 'path'
+import { fileURLToPath } from 'url'
+import { atomicWriteJson, daysAgoISO, readJsonFile, sha256Hex, todayISO } from '../shared.mjs'
+import { makeTransaction, toCents } from '../model.mjs'
+
+export const BANK = 'koho'
+export const LOGIN_URL = 'https://web.koho.ca/transactions'
+export const SOURCE = 'Local bank sync (Playwright, read-only, on this Mac)'
+const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
+export const SELECTORS_FILE = path.join(ROOT, 'data', 'bank-sync', 'koho-selectors.json')
+export const DISCOVER_FILE = path.join(ROOT, 'data', 'bank-sync', 'discover-koho.json')
+
+export function loadSelectors() {
+  const sel = readJsonFile(SELECTORS_FILE)
+  if (!sel || typeof sel !== 'object') {
+    throw new Error(
+      'No KOHO selectors yet — run "node scripts/bank-sync/run.mjs --bank koho --discover --headed" first, then copy scripts/bank-sync/koho-selectors.example.json to data/bank-sync/koho-selectors.json and fill it in from data/bank-sync/discover-koho.json.',
+    )
+  }
+  return sel
+}
+
+/* ---------- parsing (selector-independent, tested) ---------- */
+
+/**
+ * KOHO's web UI shows money OUT as a plain "$12.34" (no sign) and money IN as "+$12.34"
+ * — established by the discover output. So: "+$1,200.00" -> 1200, "-$12.34" -> -12.34,
+ * "($5.00)" -> -5, "−$3.50" (U+2212) -> -3.5, "$12.34" -> -12.34. Text with no $ and no
+ * sign is not an amount -> null.
+ */
+export function parseKohoAmount(text) {
+  if (typeof text !== 'string') return null
+  const hasDollar = text.includes('$')
+  let t = text.trim().replace(/\u2212/g, '-').replace(/[$,\s]/g, '')
+  if (!t) return null
+  let neg = false
+  let signed = false
+  if (/^\(.*\)$/.test(t)) {
+    neg = true
+    signed = true
+    t = t.slice(1, -1)
+  }
+  if (t.startsWith('-')) {
+    neg = true
+    signed = true
+    t = t.slice(1)
+  } else if (t.startsWith('+')) {
+    signed = true
+    t = t.slice(1)
+  } else if (hasDollar) {
+    // Plain "$12.34" on KOHO's web UI is money out.
+    neg = true
+    signed = true
+  }
+  if (!signed) return null
+  const n = Number(t)
+  if (!Number.isFinite(n)) return null
+  const v = neg ? -Math.abs(n) : Math.abs(n)
+  return v === 0 ? 0 : v
+}
+
+/** A balance is inherently positive unless shown negative: "$1,234.56" -> 1234.56, "-$12.00" -> -12. */
+export function parseKohoBalance(text) {
+  if (typeof text !== 'string') return null
+  let t = text.trim().replace(/\u2212/g, '-').replace(/[$,\s]/g, '')
+  if (!t) return null
+  let neg = false
+  if (/^\(.*\)$/.test(t)) {
+    neg = true
+    t = t.slice(1, -1)
+  }
+  if (t.startsWith('-')) {
+    neg = true
+    t = t.slice(1)
+  } else if (t.startsWith('+')) {
+    t = t.slice(1)
+  }
+  const n = Number(t)
+  return Number.isFinite(n) ? (neg ? -Math.abs(n) : Math.abs(n)) : null
+}
+
+/**
+ * Extract a balance from a card's text: the first $ amount within 30 characters
+ * after the label (e.g. "Spendable balance"). The amount sits on the line right
+ * after the label, so the window is deliberately tight: the card also contains
+ * activity rows, and if the balance is hidden there is no $ after the label at
+ * all — return null (skip the account) instead of mistaking a transaction amount
+ * for the balance. With no label, the first $ amount wins.
+ */
+export function extractBalance(text, label = '') {
+  const t = String(text ?? '').replace(/\u2212/g, '-')
+  let hay = t
+  if (label) {
+    const i = t.toLowerCase().indexOf(String(label).toLowerCase())
+    if (i === -1) return null
+    hay = t.slice(i + String(label).length, i + String(label).length + 30)
+  }
+  const m = hay.match(/-?\$[\d,]+\.\d{2}|\(\$[\d,]+\.\d{2}\)/)
+  if (!m) return null
+  return parseKohoBalance(m[0])
+}
+
+const MONTHS = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 }
+
+/**
+ * "2026-12-05" -> itself, "Dec 5, 2026" -> 2026-12-05, "Nov 30" (no year, as on KOHO's
+ * web UI) -> the current year, minus one if that would be in the future.
+ * "Today"/"Yesterday" -> relative to now. Anything else -> null.
+ */
+export function parseKohoDate(text, now = new Date()) {
+  const t = String(text ?? '').trim()
+  if (/^\d{4}-\d{2}-\d{2}$/.test(t)) return t
+  const m = t.match(/^([A-Za-z]{3,9})\.?\s+(\d{1,2}),?\s+(\d{4})$/)
+  if (m) {
+    const month = MONTHS[m[1].toLowerCase().slice(0, 3)]
+    if (month === undefined) return null
+    return `${m[3]}-${String(month + 1).padStart(2, '0')}-${String(Number(m[2])).padStart(2, '0')}`
+  }
+  const m2 = t.match(/^([A-Za-z]{3,9})\.?\s+(\d{1,2})$/)
+  if (m2) {
+    const month = MONTHS[m2[1].toLowerCase().slice(0, 3)]
+    if (month === undefined) return null
+    let year = new Date(now).getFullYear()
+    const candidate = `${year}-${String(month + 1).padStart(2, '0')}-${String(Number(m2[2])).padStart(2, '0')}`
+    if (candidate > todayISO(now)) year -= 1
+    return `${year}-${String(month + 1).padStart(2, '0')}-${String(Number(m2[2])).padStart(2, '0')}`
+  }
+  const day = new Date(now)
+  day.setHours(0, 0, 0, 0)
+  const lower = t.toLowerCase()
+  if (lower === 'today') return todayISO(day)
+  if (lower === 'yesterday') return daysAgoISO(1, day)
+  return null
+}
+
+const CATEGORY_RULES = [
+  [/payroll|salary|direct dep|employer/i, 'INCOME'],
+  [/interest/i, 'INCOME'],
+  [/e-?transfer|interac/i, null], // sign decides TRANSFER_IN / TRANSFER_OUT below
+  [/tim hortons|starbucks|mcdonald|restaurant|caf[eé]|coffee|pizza|burger|sushi|grocery|loblaws|metro|iga|sobeys|food/i, 'FOOD_AND_DRINK'],
+  [/shell|esso|petro|ultramar|gas|fuel/i, 'TRANSPORTATION'],
+  [/uber|lyft|taxi|stm|transit/i, 'TRANSPORTATION'],
+  [/amazon|walmart|costco|dollarama|canadian tire/i, 'GENERAL_MERCHANDISE'],
+  [/netflix|spotify|disney|prime video|apple\.com\/bill/i, 'ENTERTAINMENT'],
+  [/hydro|bell|rogers|videotron|internet|phone|mobile/i, 'RENT_AND_UTILITIES'],
+  [/pharmaprix|shoppers|jean coutu|pharmacy/i, 'MEDICAL'],
+  [/gym|fitness/i, 'PERSONAL_CARE'],
+  [/insurance/i, 'GENERAL_SERVICES'],
+  [/koho|bank fee|service fee/i, 'BANK_FEES'],
+]
+
+const KOHO_LABEL_MAP = {
+  retail: 'GENERAL_MERCHANDISE',
+  'bills and services': 'GENERAL_SERVICES',
+  interest: 'INCOME',
+  entertainment: 'ENTERTAINMENT',
+  groceries: 'FOOD_AND_DRINK',
+  restaurants: 'FOOD_AND_DRINK',
+  transport: 'TRANSPORTATION',
+  travel: 'TRAVEL',
+  health: 'MEDICAL',
+  other: 'UNKNOWN',
+}
+
+/**
+ * Map a KOHO transaction to a Plaid primary category (src/linked.ts PLAID_MAP).
+ * Order: transfer/payroll keywords first (unambiguous), then KOHO's own category label
+ * from the activity row, then description keywords. Unknown -> UNKNOWN ("Other" in the
+ * UI, overridable by merchant rules).
+ */
+export function kohoCategory(description, amount, kohoLabel = '') {
+  const d = String(description ?? '')
+  if (/e-?transfer|interac/i.test(d)) {
+    return { primary: amount < 0 ? 'TRANSFER_OUT' : 'TRANSFER_IN', detailed: d.slice(0, 80), confidence: 'high' }
+  }
+  if (/payroll|salary|direct dep|employer/i.test(d)) {
+    return { primary: 'INCOME', detailed: d.slice(0, 80), confidence: 'high' }
+  }
+  const label = String(kohoLabel ?? '').trim().toLowerCase()
+  if (label && KOHO_LABEL_MAP[label] && KOHO_LABEL_MAP[label] !== 'UNKNOWN') {
+    return { primary: KOHO_LABEL_MAP[label], detailed: d.slice(0, 80), confidence: 'medium' }
+  }
+  for (const [re, primary] of CATEGORY_RULES) {
+    if (!primary) continue
+    if (re.test(d)) {
+      const detailed = /shell|esso|petro|ultramar|gas|fuel/i.test(d) && primary === 'TRANSPORTATION' ? 'GAS' : d.slice(0, 80)
+      return { primary, detailed, confidence: 'medium' }
+    }
+  }
+  return { primary: 'UNKNOWN', detailed: d.slice(0, 80), confidence: 'low' }
+}
+
+/**
+ * Parse one activity row's text. KOHO renders each row as a button with 3 lines:
+ *   "Amazon Mktplace Pmts Seattle Wa\n4:44 PM • Nov 26 • Retail\n+$12.34"
+ *   "Flowave Digital\n1:28 PM • Nov 20 • Bills and Services\n$45.00"
+ * Returns {date, description, amountText, kohoCategory, pending} or null when the
+ * row has no recognizable date or amount line (skipped, counted, never guessed).
+ * The date line's third segment (after the second "•") is KOHO's own category.
+ */
+export function parseKohoRowText(text) {
+  const lines = String(text ?? '')
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean)
+  if (!lines.length) return null
+  const amountLine = [...lines].reverse().find((l) => l.includes('$'))
+  if (!amountLine) return null
+  const dateLine = lines.find((l) => /([A-Za-z]{3,9})\.?\s+(\d{1,2})/.test(l))
+  if (!dateLine) return null
+  const dateMatch = dateLine.match(/([A-Za-z]{3,9})\.?\s+(\d{1,2})/)
+  const parts = dateLine.split('•').map((p) => p.trim())
+  const description = lines.find((l) => l !== amountLine && l !== dateLine) ?? lines[0]
+  return {
+    date: `${dateMatch[1]} ${dateMatch[2]}`,
+    description,
+    amountText: amountLine,
+    kohoCategory: parts.length >= 3 ? parts[2] : '',
+    pending: /pending/i.test(text),
+  }
+}
+
+function slug(s) {
+  return String(s ?? '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    || 'account'
+}
+
+/** Stable transaction id: hash of date+amount+description+account. Same run twice adds nothing. */
+export function txId(accountId, { date, amount, description }) {
+  const key = [date, Number(amount).toFixed(2), String(description ?? '').trim().toLowerCase(), accountId].join('|')
+  return `koho:${sha256Hex(key).slice(0, 20)}`
+}
+
+export function normalizeKohoAccount(raw, index = 0, usedIds = new Set()) {
+  const balance = typeof raw.balance === 'number' ? raw.balance : parseKohoBalance(raw.balanceText ?? raw.balance)
+  if (!raw.name || balance === null) return null
+  const name = String(raw.name).trim().replace(/\s+/g, ' ')
+  let base = raw.id ? String(raw.id) : `koho:${slug(name)}`
+  let id = base
+  let n = 2
+  while (usedIds.has(id)) {
+    id = `${base}-${n++}`
+  }
+  usedIds.add(id)
+  const subtype = /sav/i.test(name) ? 'savings' : 'checking'
+  return {
+    id,
+    institution: 'Koho',
+    institutionId: 'koho',
+    name,
+    class: 'cash',
+    type: 'depository',
+    subtype,
+    mask: String(raw.mask ?? '').replace(/\D/g, '').slice(-4),
+    currency: 'CAD',
+    balance,
+    available: balance,
+    limitEstimate: null,
+    apr: null,
+    nextPaymentDue: null,
+    minimumPayment: null,
+  }
+}
+
+/**
+ * Raw row from the KOHO activity list: {date, description, amountText, pending?, kohoCategory?}
+ * (usually the output of parseKohoRowText). Returns a canonical transaction (model.mjs, LinkedTx fields included), or null when the date
+ * or the amount cannot be parsed (skipped, counted, never guessed).
+ */
+export function normalizeKohoTransaction(raw, accountId) {
+  const date = parseKohoDate(raw.date)
+  const amount = parseKohoAmount(raw.amountText)
+  if (!date || amount === null || !raw.description) return null
+  const description = String(raw.description).trim().replace(/\s+/g, ' ')
+  // Canonical model (scripts/bank-sync/model.mjs). The id formula is the same as txId()
+  // below, so KOHO transactions stored before the model keep their ids.
+  return makeTransaction({
+    source: BANK,
+    accountId,
+    date,
+    amountCents: toCents(amount),
+    currency: 'CAD',
+    rawDescription: description,
+    category: kohoCategory(description, amount, raw.kohoCategory ?? ''),
+    pending: !!raw.pending,
+    sourceTxId: null,
+  })
+}
+
+/** Dedupe by stable id, keeping the first copy. Returns {list, removed}. */
+export function dedupeTransactions(txs) {
+  const seen = new Set()
+  const list = []
+  let removed = 0
+  for (const t of txs) {
+    if (seen.has(t.id)) {
+      removed++
+      continue
+    }
+    seen.add(t.id)
+    list.push(t)
+  }
+  return { list, removed }
+}
+
+export function buildLinkedPayload({ accounts, transactions, windowFrom, windowTo, syncedAt = new Date().toISOString() }) {
+  return {
+    format: 'levels-linked-v1',
+    source: SOURCE,
+    // One bank per run: the server replaces only this bank's accounts (server/linked.mjs).
+    scope: 'institution',
+    syncedAt,
+    windowFrom,
+    windowTo,
+    institutions: [{ id: 'koho', institutionId: 'koho', name: 'Koho', status: 'ok', updatedAt: syncedAt }],
+    accounts,
+    holdings: [],
+    investmentTransactions: [],
+    transactions,
+  }
+}
+
+/* ---------- browser scraping (needs selectors from discover) ---------- */
+
+export async function isLoggedIn(page, selectors) {
+  try {
+    const u = new URL(page.url())
+    if (u.hostname !== 'web.koho.ca') return false
+    // web.koho.ca/transactions shows briefly before KOHO redirects signed-out users to login,
+    // so the URL alone is not proof. Require real signed-in content: transaction rows or the app nav.
+    const rowSel = selectors?.transactions?.row
+    const rows = rowSel ? await page.locator(rowSel).count() : 0
+    const nav = await page.locator('a[href="/savings"], a[href="/transactions"]').count()
+    if (/^\/(transactions|savings)/.test(u.pathname) && (rows > 0 || nav > 0) && (await page.locator('input[type="password"]').count()) === 0) return true
+  } catch {}
+  const sel = selectors?.login?.loggedIn
+  if (sel) {
+    try {
+      return await page.locator(sel).first().isVisible({ timeout: 3_000 })
+    } catch {
+      return false
+    }
+  }
+  const url = page.url()
+  if (/login|signin/i.test(url)) return false
+  try {
+    return (await page.locator('input[type="password"]').count()) === 0
+  } catch {
+    return false
+  }
+}
+
+/**
+ * If not signed in: headed mode waits up to 10 minutes for the user to sign in by hand
+ * (including 2FA) in the visible window; headless mode fails with NEEDS_SIGNIN.
+ * This function never types a password or a 2FA code.
+ */
+export async function ensureLogin(page, selectors, { headed = false, waitMs = 600_000 } = {}) {
+  // KOHO's web app redirects client-side after load (to /transactions or to login.koho.ca). Let it settle first.
+  for (let i = 0; i < 15; i++) {
+    if (await isLoggedIn(page, selectors)) return true
+    if (/^login\./.test(new URL(page.url()).hostname) && i >= 3) break
+    await page.waitForTimeout(1_000)
+  }
+  if (!headed) {
+    throw new Error('NEEDS_SIGNIN: session expired or not signed in — re-run with --headed and sign in by hand (including 2FA). Levels never stores your password.')
+  }
+  console.log('Not signed in. Sign in in the browser window (including 2FA). Waiting up to 10 minutes…')
+  const start = Date.now()
+  while (Date.now() - start < waitMs) {
+    await page.waitForTimeout(3_000)
+    if (await isLoggedIn(page, selectors)) return true
+  }
+  throw new Error('NEEDS_SIGNIN: still not signed in after 10 minutes.')
+}
+
+async function textOf(locator) {
+  try {
+    const t = await locator.first().innerText({ timeout: 3_000 })
+    return t.trim()
+  } catch {
+    return ''
+  }
+}
+
+/**
+ * If the balance is hidden, KOHO shows a "Show balance" toggle. Click it, read the
+ * balance, then click it back to re-hide it — the display state is restored, and
+ * only this dedicated browser profile is touched. Returns true when the balance
+ * was revealed. Never throws; a missing toggle just means the balance is not
+ * hidden (or the toggle's label changed — the probe capture will show it).
+ */
+async function tryRevealBalance(page) {
+  try {
+    const toggle = page.locator('button[aria-label*="show" i][aria-label*="balance" i]').first()
+    if ((await toggle.count()) === 0) return false
+    await toggle.click({ timeout: 3_000 })
+    await page.waitForTimeout(500)
+    return true
+  } catch {
+    return false
+  }
+}
+
+async function tryRehideBalance(page) {
+  try {
+    const btn = page.locator('button[aria-label="Hide balance"]').first()
+    if ((await btn.count()) > 0) await btn.click({ timeout: 3_000 }).catch(() => {})
+  } catch {
+    /* best-effort restore; the balance simply stays visible in the sync browser */
+  }
+}
+
+/**
+ * Read one KOHO account page's balance (entry from selectors.accounts.pages):
+ * visits entry.url and reads the balance card, anchored to entry.balanceAfter,
+ * falling back to the DOM text and the Show-balance toggle. Returns
+ * {balance, revealed}; balance is null when it cannot be read (never guessed).
+ * Extracted verbatim from listAccounts so the provider can expose readBalance.
+ */
+export async function readKohoBalance(page, entry) {
+  await page.goto(entry.url, { waitUntil: 'domcontentloaded', timeout: 30_000 }); await page.waitForLoadState('networkidle', { timeout: 8_000 }).catch(() => {}); await page.waitForTimeout(1_500)
+  let cardText = await textOf(page.locator(entry.balance))
+  let balance = extractBalance(cardText, entry.balanceAfter ?? '')
+  if (balance === null && entry.balanceAfter) {
+    // KOHO renders the card twice (mobile + desktop layouts, one hidden). Read the label's own
+    // container from the DOM text instead of rendered text, so the hidden copy can't blank it out.
+    const raw = await page.evaluate((label) => {
+      const leaf = [...document.querySelectorAll('body *')].find((e) => e.children.length === 0 && (e.textContent || '').trim().toLowerCase() === label.toLowerCase())
+      return leaf?.parentElement?.textContent ?? ''
+    }, entry.balanceAfter).catch(() => '')
+    const b = extractBalance(raw, entry.balanceAfter)
+    if (b !== null) { balance = b; cardText = raw }
+  }
+  let revealed = false
+  if (balance === null) {
+    const cardFound = cardText.length > 0
+    const labelFound = (entry.balanceAfter ?? '') !== '' && cardText.toLowerCase().includes(entry.balanceAfter.toLowerCase())
+    const dollarFound = /\$/.test(cardText)
+    console.log(`Balance unreadable for ${entry.name ?? entry.id}: cardFound=${cardFound} labelFound=${labelFound} dollarFound=${dollarFound}. Trying the Show-balance toggle…`)
+    revealed = await tryRevealBalance(page)
+    if (revealed) {
+      cardText = await textOf(page.locator(entry.balance))
+      balance = extractBalance(cardText, entry.balanceAfter ?? '')
+      await tryRehideBalance(page)
+      console.log(`Show-balance toggle used for ${entry.name ?? entry.id}: balance ${balance === null ? 'still unreadable' : 'read'}, display restored to hidden.`)
+    }
+  }
+  return { balance, revealed }
+}
+
+/**
+ * KOHO accounts are pages, not rows: Spending lives at /transactions, Savings at
+ * /savings (see selectors.accounts.pages). Visits each page and reads the balance
+ * from that page's own balance card (entry.balance, anchored to entry.balanceAfter).
+ *
+ * A page whose balance cannot be read is NOT dropped: it comes back as a txOnly
+ * entry (balance null), so its transactions still sync — the runner carries its
+ * last known balance forward instead (see withLastKnownBalances). Dropping the
+ * account used to drop its transactions too (a dry-run with 0 accounts and 0
+ * transactions). A missing balance must never be guessed, and must never block
+ * the accounts that can be read. When the balance cannot be read, the run logs
+ * why as booleans (card found? label found? any $ in the card? revealed?) — no
+ * balances are ever printed.
+ */
+export async function listAccounts(page, selectors) {
+  const pages = selectors.accounts?.pages
+  if (!Array.isArray(pages) || !pages.length) {
+    throw new Error('No KOHO account pages configured — add accounts.pages to data/bank-sync/koho-selectors.json (see the example file).')
+  }
+  const accounts = []
+  const txOnly = []
+  const usedIds = new Set()
+  let skipped = 0
+  for (let i = 0; i < pages.length; i++) {
+    const entry = pages[i]
+    if (!entry.balance) {
+      console.log(`No balance selector yet for ${entry.name ?? entry.id} — fetching transactions only (balance stays null until the selector is filled in).`)
+      if (!entry.activityUrl) {
+        skipped++
+        continue
+      }
+      txOnly.push({ id: entry.id, name: entry.name, url: entry.url, activityUrl: entry.activityUrl, reason: 'no-balance-selector' })
+      continue
+    }
+    const { balance, revealed } = await readKohoBalance(page, entry)
+    if (balance === null) {
+      console.log(`Fetching transactions only for ${entry.name ?? entry.id} (balance null${revealed ? ' even after revealing' : ''} — the last known balance will be carried forward, if any).`)
+      if (!entry.activityUrl) {
+        skipped++
+        continue
+      }
+      txOnly.push({ id: entry.id, name: entry.name, url: entry.url, activityUrl: entry.activityUrl, reason: 'balance-unreadable' })
+      continue
+    }
+    const normalized = normalizeKohoAccount({ id: entry.id, name: entry.name, balance, mask: '' }, i, usedIds)
+    if (!normalized) {
+      skipped++
+      continue
+    }
+    accounts.push(normalized)
+  }
+  return { accounts, txOnly, skipped }
+}
+
+/**
+ * Build the payload's accounts array: the freshly read accounts, plus every
+ * txOnly account whose balance was read on an earlier sync. The stored KOHO accounts
+ * are REPLACED by the payload (server/linked.mjs mergeLinked), so omitting a
+ * txOnly account would delete its card from the UI — the last known balance is
+ * carried forward instead, and the run log says so. A txOnly account with no
+ * previous balance is omitted from accounts[] (its transactions still sync).
+ * Pure function, tested.
+ */
+export function withLastKnownBalances(accounts, txOnly, storedAccounts = []) {
+  const storedById = new Map((storedAccounts ?? []).filter((a) => a && typeof a.id === 'string').map((a) => [a.id, a]))
+  const out = [...accounts]
+  const carried = []
+  const omitted = []
+  const usedIds = new Set(accounts.map((a) => a.id))
+  for (const t of txOnly ?? []) {
+    const prev = storedById.get(t.id)
+    if (prev && typeof prev.balance === 'number') {
+      const normalized = normalizeKohoAccount({ id: t.id, name: t.name, balance: prev.balance, mask: prev.mask ?? '' }, out.length, usedIds)
+      if (normalized) {
+        out.push(normalized)
+        carried.push(t.id)
+        continue
+      }
+    }
+    omitted.push(t.id)
+  }
+  return { accounts: out, carried, omitted }
+}
+
+/**
+ * Scroll until the row count stops growing. The history page renders rows lazily:
+ * the auto-discover capture found none on first paint, so counting immediately
+ * would report zero transactions. Scrolls the last row into view (or the window
+ * to the bottom when there are no rows yet) and stops once a round adds nothing.
+ */
+async function scrollToLoad(page, rowSelector, maxRounds = 12) {
+  if (!rowSelector) return
+  let prev = -1
+  for (let r = 0; r < maxRounds; r++) {
+    let count = 0
+    try {
+      count = await page.locator(rowSelector).count()
+    } catch {
+      count = 0
+    }
+    if (count > 0 && count === prev) break
+    prev = count
+    try {
+      if (count > 0) await page.locator(rowSelector).last().scrollIntoViewIfNeeded({ timeout: 3_000 })
+      else await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight))
+    } catch {
+      break
+    }
+    await page.waitForTimeout(1_000)
+  }
+}
+
+export async function fetchTransactions(page, selectors, account, activityUrl) {
+  if (!activityUrl) {
+    throw new Error(`No activity URL for account ${account.id} — add activityUrl to its entry in accounts.pages in data/bank-sync/koho-selectors.json.`)
+  }
+  await page.goto(activityUrl, { waitUntil: 'domcontentloaded', timeout: 30_000 }); await page.waitForLoadState('networkidle', { timeout: 8_000 }).catch(() => {}); await page.waitForTimeout(1_500)
+  try {
+    await page.locator(selectors.transactions.row).first().waitFor({ timeout: 5_000 })
+  } catch {
+    /* no rows yet — scrollToLoad below will try to bring them in */
+  }
+  await scrollToLoad(page, selectors.transactions?.row)
+  if (selectors.transactions?.nextPage) {
+    for (let p = 0; p < 10; p++) {
+      const next = page.locator(selectors.transactions.nextPage).first()
+      let visible = false
+      try {
+        visible = await next.isVisible({ timeout: 3_000 })
+      } catch {
+        visible = false
+      }
+      if (!visible) break
+      await next.click({ timeout: 5_000 }).catch(() => {})
+      await page.waitForTimeout(1_500)
+    }
+  }
+  const rows = page.locator(selectors.transactions.row)
+  const count = await rows.count()
+  const transactions = []
+  let skipped = 0
+  for (let i = 0; i < count; i++) {
+    let text = ''
+    try {
+      text = await rows.nth(i).innerText({ timeout: 3_000 })
+    } catch {
+      skipped++
+      continue
+    }
+    const parsed = parseKohoRowText(text)
+    if (!parsed) {
+      skipped++
+      continue
+    }
+    const tx = normalizeKohoTransaction(parsed, account.id)
+    if (!tx) {
+      skipped++
+      continue
+    }
+    transactions.push(tx)
+  }
+  return { transactions, skipped }
+}
+
+/* ---------- discover mode ---------- */
+
+function redact(s) {
+  return String(s ?? '')
+    .replace(/\$[\d,\s]*\d+\.\d{2}/g, '[amount]')
+    .replace(/\d{4,}/g, '[digits]')
+    .slice(0, 80)
+}
+
+async function dumpPageStructure(page) {
+  return page.evaluate(() => {
+    const redact = (s) =>
+      String(s ?? '')
+        .replace(/\$[\d,\s]*\d+\.\d{2}/g, '[amount]')
+        .replace(/\d{4,}/g, '[digits]')
+        .slice(0, 80)
+    const out = []
+    const els = document.querySelectorAll('h1, h2, h3, nav a, button, a[href], input, select, textarea, table th, [role="button"], [role="link"]')
+    for (const el of els) {
+      const r = el.getBoundingClientRect()
+      if (r.width === 0 && r.height === 0) continue
+      const cls = typeof el.className === 'string' ? el.className : ''
+      out.push({
+        tag: el.tagName.toLowerCase(),
+        text: redact(el.innerText ?? el.value ?? ''),
+        aria: el.getAttribute('aria-label') ?? '',
+        id: el.id ?? '',
+        cls: cls.split(/\s+/).slice(0, 2).join(' '),
+        type: el.getAttribute('type') ?? '',
+        name: el.getAttribute('name') ?? '',
+        placeholder: redact(el.getAttribute('placeholder') ?? ''),
+        href: el.getAttribute('href') ? new URL(el.getAttribute('href'), location.href).pathname : '',
+      })
+      if (out.length >= 200) break
+    }
+    // Second pass: elements showing a money amount (balances live in plain divs/spans
+    // the first pass does not see). Amounts are redacted; only tag/class/id/aria survive.
+    const money = []
+    const all = document.querySelectorAll('div, span, p, strong, b')
+    for (const el of all) {
+      const t = el.innerText ?? ''
+      if (!/\$[\d,]+\.\d{2}/.test(t)) continue
+      const r = el.getBoundingClientRect()
+      if (r.width === 0 && r.height === 0) continue
+      const cls = typeof el.className === 'string' ? el.className : ''
+      money.push({
+        tag: el.tagName.toLowerCase(),
+        text: redact(t),
+        aria: el.getAttribute('aria-label') ?? '',
+        id: el.id ?? '',
+        cls: cls.split(/\s+/).slice(0, 2).join(' '),
+      })
+      if (money.length >= 40) break
+    }
+    // Third pass: balance probe — for every element whose text is exactly one money
+    // amount, record its parent and siblings. The money list alone cannot tell which
+    // amount is the balance; the parent context ("Spendable balance", "Interest
+    // earned", "Vault"...) can. Amounts are redacted, so no values leave the Mac.
+    const amountContexts = []
+    for (const el of all) {
+      const t = (el.innerText ?? '').trim()
+      if (!/^\+?\$[\d,]+\.\d{2}$/.test(t) && !/^-?\$[\d,]+\.\d{2}$/.test(t)) continue
+      const r = el.getBoundingClientRect()
+      if (r.width === 0 && r.height === 0) continue
+      const parent = el.parentElement
+      const sibs = parent ? [...parent.children].filter((c) => c !== el) : []
+      const short = (node) => ({
+        tag: node.tagName.toLowerCase(),
+        cls: typeof node.className === 'string' ? node.className.split(/\s+/).slice(0, 2).join(' ') : '',
+        text: redact(node.innerText ?? ''),
+      })
+      amountContexts.push({
+        amount: { tag: el.tagName.toLowerCase(), cls: typeof el.className === 'string' ? el.className.split(/\s+/).slice(0, 2).join(' ') : '' },
+        parent: parent ? short(parent) : null,
+        siblings: sibs.slice(0, 4).map(short),
+      })
+      if (amountContexts.length >= 12) break
+    }
+    return { url: location.pathname, title: document.title, elements: out, money, amountContexts }
+  })
+}
+
+/**
+ * Discover mode: opens KOHO, waits for the user to sign in by hand, then captures the
+ * current page's structure on every Enter press until he types "done". Saves to
+ * data/bank-sync/discover-koho.json. No account numbers, no balances — amounts and
+ * digit runs are redacted before anything is written. The capture also lists
+ * money-bearing elements (divs/spans showing $ amounts) so the balance selector
+ * can be found.
+ *
+ * Pages worth capturing: /transactions (Spending balance + activity rows),
+ * /savings (Savings balance + activity), /transactions/history (the full activity
+ * list the sync reads — the /transactions page only shows the latest activity).
+ */
+export const DISCOVER_PATHS = ['/transactions', '/savings', '/transactions/history']
+
+/**
+ * Print the balance probe for captured pages: for every element whose text is
+ * exactly one money amount, its parent and siblings. This is what pins down a
+ * balance element — the parent text says which amount it is ("Spendable balance",
+ * "Interest earned", "Vault"...). Amounts are redacted; only structure is shown.
+ * Pure output, no browser needed.
+ */
+export function printBalanceProbe(pages) {
+  console.log('--- BALANCE PROBE (amounts redacted, structure only) ---')
+  for (const p of pages ?? []) {
+    console.log(`Page ${p.url}:`)
+    const contexts = p.amountContexts ?? []
+    if (!contexts.length) {
+      console.log('  (no standalone amounts found — the balance may be hidden, or the page had not loaded)')
+      continue
+    }
+    for (const c of contexts) {
+      const parent = c.parent ? `${c.parent.tag}.${c.parent.cls} :: ${c.parent.text}` : '(no parent)'
+      const sibs = (c.siblings ?? []).map((s) => `${s.tag}.${s.cls} :: ${s.text}`).join(' | ')
+      console.log(`  ${c.amount.tag}.${c.amount.cls} under ${parent}${sibs ? ` — siblings: ${sibs}` : ''}`)
+    }
+  }
+  console.log('--- END BALANCE PROBE ---')
+}
+
+/** Automatic discover: opens each page itself and captures it. Needs a signed-in session (headed run waits for sign-in). */
+export async function discoverKohoAuto(page, selectors) {
+  const pages = []
+  await ensureLogin(page, selectors, { headed: true })
+  for (const p of DISCOVER_PATHS) {
+    try {
+      await page.goto(new URL(p, LOGIN_URL).href, { waitUntil: 'domcontentloaded', timeout: 30_000 })
+      await page.waitForLoadState('networkidle', { timeout: 15_000 }).catch(() => {})
+      await page.waitForTimeout(2500)
+      // The history page renders rows lazily — scroll a few times so the capture
+      // sees the rows the sync will read, not an empty first paint.
+      await scrollToLoad(page, selectors?.transactions?.row, 4)
+      const structure = await dumpPageStructure(page)
+      pages.push({ capturedAt: new Date().toISOString(), ...structure })
+      console.log(`Captured ${structure.url} (${structure.elements.length} elements, ${(structure.money ?? []).length} money elements).`)
+    } catch (err) {
+      console.log(`Capture failed for ${p}: ${String(err.message ?? err)}`)
+    }
+  }
+  atomicWriteJson(DISCOVER_FILE, { bank: 'koho', capturedAt: new Date().toISOString(), pages })
+  console.log(`Discover saved to data/bank-sync/discover-koho.json (${pages.length} page(s)). No balances or account numbers were saved.`)
+  printBalanceProbe(pages)
+  return pages
+}
+
+/**
+ * Session probe: why does the KOHO web session die? Reports the current URL,
+ * whether the session is alive, and the KOHO cookies — names, domains and expiry
+ * only, NEVER values. A session cookie (expires: "session") dies when the browser
+ * closes; a dated expiry says how long the session actually lasts. When the
+ * session is dead it also dumps the login page's form controls (checkboxes and
+ * buttons, no values) — that shows whether KOHO offers a "remember me" / "keep
+ * me signed in" option. Run: node scripts/bank-sync/run.mjs --bank koho --session
+ */
+export async function dumpSessionInfo(page, selectors) {
+  // Let KOHO's client-side redirect settle (same 15 s loop as ensureLogin, but
+  // never throws and never waits for user input — this is a read-only report).
+  for (let i = 0; i < 15; i++) {
+    if (await isLoggedIn(page, selectors)) break
+    if (/^login\./.test(new URL(page.url()).hostname) && i >= 3) break
+    await page.waitForTimeout(1_000)
+  }
+  const loggedIn = await isLoggedIn(page, selectors)
+  const cookies = []
+  try {
+    const all = await page.context().cookies()
+    for (const c of all) {
+      if (!/koho\.ca$/.test(c.domain)) continue
+      cookies.push({
+        name: c.name,
+        domain: c.domain,
+        expires: c.expires > 0 ? new Date(c.expires * 1000).toISOString() : 'session',
+        secure: !!c.secure,
+        httpOnly: !!c.httpOnly,
+      })
+    }
+  } catch {
+    /* no cookie access — report without them */
+  }
+  let loginForm = null
+  if (!loggedIn) {
+    try {
+      await page.goto('https://login.koho.ca/u/login/identifier', { waitUntil: 'domcontentloaded', timeout: 15_000 })
+      await page.waitForTimeout(2_000)
+      loginForm = await page.evaluate(() => {
+        const out = []
+        for (const el of document.querySelectorAll('input, button, a[href]')) {
+          const r = el.getBoundingClientRect()
+          if (r.width === 0 && r.height === 0) continue
+          out.push({
+            tag: el.tagName.toLowerCase(),
+            type: el.getAttribute('type') ?? '',
+            name: el.getAttribute('name') ?? '',
+            aria: el.getAttribute('aria-label') ?? '',
+            text: (el.innerText ?? '').trim().slice(0, 60),
+          })
+          if (out.length >= 30) break
+        }
+        return out
+      })
+    } catch {
+      loginForm = null
+    }
+  }
+  return { url: page.url(), loggedIn, cookies, loginForm }
+}
+
+export async function discoverKoho(page) {
+  const rl = createInterface({ input: process.stdin, output: process.stdout })
+  const ask = (q) => new Promise((resolve) => rl.question(q, resolve))
+  const pages = []
+  console.log('Discover mode. Sign in to KOHO in the browser window (including 2FA). Then, for each page below, navigate to it in the window and press Enter here to capture it: 1) /transactions  2) /savings  3) /transactions/history. Type "done" + Enter to finish.')
+  for (;;) {
+    const answer = String(await ask('Press Enter to capture the current page, or type "done" + Enter to finish: ')).trim().toLowerCase()
+    if (answer === 'done' || answer === 'quit' || answer === 'exit') break
+    try {
+      const structure = await dumpPageStructure(page)
+      pages.push({ capturedAt: new Date().toISOString(), ...structure })
+      console.log(`Captured ${structure.url} (${structure.elements.length} elements, ${(structure.money ?? []).length} money elements).`)
+    } catch (err) {
+      console.log(`Capture failed: ${String(err.message ?? err)}`)
+    }
+  }
+  rl.close()
+  atomicWriteJson(DISCOVER_FILE, { bank: 'koho', capturedAt: new Date().toISOString(), pages })
+  console.log(`Discover saved to data/bank-sync/discover-koho.json (${pages.length} page(s)). No balances or account numbers were saved.`)
+  console.log('Next: fill in accounts.balance in data/bank-sync/koho-selectors.json from the money-bearing element on the /transactions capture, then run a dry-run: node scripts/bank-sync/run.mjs --bank koho --dry-run --headed')
+  return pages
+}
+
+
+/* ---------- standard provider interface (see providers/index.mjs) ---------- */
+
+export const id = BANK
+export const name = 'Koho'
+export const loginUrl = LOGIN_URL
+
+let cachedSelectors = null
+/** Selectors are read once per run, from data/bank-sync/koho-selectors.json (same file and same error as before). */
+function selectorsForRun() {
+  if (!cachedSelectors) cachedSelectors = loadSelectors()
+  return cachedSelectors
+}
+
+/**
+ * The KOHO provider. A thin wrapper over the functions above: each method passes
+ * the KOHO selectors through, so the behaviour is exactly the pre-provider adapter.
+ * listAccounts returns {accounts, txOnly, skipped} (accounts already carry their
+ * balance; txOnly accounts had none readable), like the original adapter did.
+ */
+export const provider = {
+  id,
+  name,
+  loginUrl,
+  tuned: true,
+  beta: false,
+  source: SOURCE,
+  /** KOHO keeps using the legacy flat profile data/bank-browser/ when it already exists (see resolveProfileDir). */
+  legacyProfile: true,
+  hosts: ['koho.ca'],
+  isLoggedIn: (page) => isLoggedIn(page, selectorsForRun()),
+  ensureLogin: (page, opts) => ensureLogin(page, selectorsForRun(), opts),
+  listAccounts: (page) => listAccounts(page, selectorsForRun()),
+  async readBalance(page, account) {
+    const entry = (selectorsForRun().accounts?.pages ?? []).find((p) => p.id === account.id) ?? account
+    return (await readKohoBalance(page, entry)).balance
+  },
+  async readTransactions(page, account, { since } = {}) {
+    const selectors = selectorsForRun()
+    const entry = (selectors.accounts?.pages ?? []).find((p) => p.id === account.id)
+    const out = await fetchTransactions(page, selectors, account, entry?.activityUrl ?? account.activityUrl)
+    if (!since) return out
+    return { transactions: out.transactions.filter((t) => t.date >= since), skipped: out.skipped }
+  },
+  withLastKnownBalances,
+  dedupeTransactions,
+  buildPayload: buildLinkedPayload,
+  discover: (page, { auto = false } = {}) => (auto ? discoverKohoAuto(page, selectorsForRun()) : discoverKoho(page)),
+  probe: (page) => discoverKohoAuto(page, selectorsForRun()),
+  session: (page) => dumpSessionInfo(page, selectorsForRun()),
+}
+
+export default provider

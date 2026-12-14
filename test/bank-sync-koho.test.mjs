@@ -1,0 +1,228 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { validateSync } from '../server/linked.mjs'
+import {
+  buildLinkedPayload,
+  dedupeTransactions,
+  extractBalance,
+  kohoCategory,
+  normalizeKohoAccount,
+  normalizeKohoTransaction,
+  parseKohoAmount,
+  parseKohoDate,
+  parseKohoRowText,
+  printBalanceProbe,
+  txId,
+  withLastKnownBalances,
+} from '../scripts/bank-sync/koho.mjs'
+
+/** Hand-written anonymized fixture — no real data, no real account, no real amounts. */
+const RAW_TXS = [
+  { date: 'Dec 5, 2026', description: 'TIM HORTONS #1234', amountText: '-$4.75', pending: false },
+  { date: '2026-12-04', description: 'LOBLAWS', amountText: '-$86.20', pending: false },
+  { date: 'Today', description: 'SHELL', amountText: '-$45.00', pending: true },
+  { date: 'Yesterday', description: 'INTERAC E-TRANSFER - FRIEND', amountText: '-$50.00', pending: false },
+  { date: 'Dec 1, 2026', description: 'PAYROLL ACME CORP', amountText: '+$1,850.00', pending: false },
+  { date: 'Dec 5, 2026', description: 'TIM HORTONS #1234', amountText: '-$4.75', pending: false },
+]
+
+/** Row texts as KOHO's web UI renders them (from the 2026-12-06 discover capture, anonymized). */
+const ROW_TEXTS = [
+  'Amazon Mktplace Pmts Seattle Wa\n4:44 PM • Nov 26 • Retail\n+$12.34',
+  'Flowave Digital\n1:28 PM • Nov 20 • Bills and Services\n$45.00',
+  'KOHO Save Interest\n8:07 PM • Nov 30 • Interest\n+$0.87',
+  'E-Transfer From: Alex Martin\n12:32 PM • Nov 19 • Other\n+$50.00',
+]
+
+test('parseKohoAmount follows KOHO web UI signs: plain $ is money out, +$ is money in', () => {
+  assert.equal(parseKohoAmount('-$12.34'), -12.34)
+  assert.equal(parseKohoAmount('+$1,200.00'), 1200)
+  assert.equal(parseKohoAmount('($5.00)'), -5)
+  assert.equal(parseKohoAmount('−$3.50'), -3.5)
+  assert.equal(parseKohoAmount('$12.34'), -12.34)
+  assert.equal(parseKohoAmount('$0.00'), 0)
+  assert.equal(parseKohoAmount('12.34'), null)
+  assert.equal(parseKohoAmount('nonsense'), null)
+})
+
+test('parseKohoDate handles ISO, long form, month-day without a year, Today and Yesterday', () => {
+  assert.equal(parseKohoDate('2026-12-05'), '2026-12-05')
+  assert.equal(parseKohoDate('Dec 5, 2026'), '2026-12-05')
+  assert.equal(parseKohoDate('December 5, 2026'), '2026-12-05')
+  assert.equal(parseKohoDate('Nov 30', new Date('2026-12-06T12:00:00Z')), '2026-11-30')
+  assert.equal(parseKohoDate('Dec 30', new Date('2027-01-05T12:00:00Z')), '2026-12-30')
+  assert.equal(parseKohoDate('Today', new Date('2026-12-06T12:00:00Z')), '2026-12-06')
+  assert.equal(parseKohoDate('Yesterday', new Date('2026-12-06T12:00:00Z')), '2026-12-05')
+  assert.equal(parseKohoDate('soon'), null)
+})
+
+test('parseKohoRowText splits a real activity row into date, description, amount and KOHO category', () => {
+  const r0 = parseKohoRowText(ROW_TEXTS[0])
+  assert.equal(r0.date, 'Nov 26')
+  assert.equal(r0.description, 'Amazon Mktplace Pmts Seattle Wa')
+  assert.equal(r0.amountText, '+$12.34')
+  assert.equal(r0.kohoCategory, 'Retail')
+  assert.equal(r0.pending, false)
+  const r1 = parseKohoRowText(ROW_TEXTS[1])
+  assert.equal(r1.date, 'Nov 20')
+  assert.equal(r1.description, 'Flowave Digital')
+  assert.equal(r1.amountText, '$45.00')
+  assert.equal(r1.kohoCategory, 'Bills and Services')
+  const r2 = parseKohoRowText(ROW_TEXTS[2])
+  assert.equal(r2.kohoCategory, 'Interest')
+  assert.equal(parseKohoRowText('Just a name, no date or amount'), null)
+  assert.equal(parseKohoRowText('Some Shop\n4:44 PM • Nov 26 • Retail'), null)
+  assert.equal(parseKohoRowText('Pending Purchase\n4:44 PM • Nov 26 • Retail\n$9.99 Pending').pending, true)
+})
+
+test('normalizeKohoTransaction builds a LinkedTx with a stable id', () => {
+  const tx = normalizeKohoTransaction(RAW_TXS[0], 'koho:spending')
+  assert.equal(tx.accountId, 'koho:spending')
+  assert.equal(tx.class, 'cash')
+  assert.equal(tx.date, '2026-12-05')
+  assert.equal(tx.amount, -4.75)
+  assert.equal(tx.direction, 'debit')
+  assert.equal(tx.name, 'TIM HORTONS #1234')
+  assert.equal(tx.pending, false)
+  assert.equal(tx.category.primary, 'FOOD_AND_DRINK')
+  const again = normalizeKohoTransaction(RAW_TXS[0], 'koho:spending')
+  assert.equal(again.id, tx.id)
+  const otherAccount = normalizeKohoTransaction(RAW_TXS[0], 'koho:savings')
+  assert.notEqual(otherAccount.id, tx.id)
+})
+
+test('normalizeKohoTransaction handles a parsed activity row end to end (no-year date, plain-$ spend)', () => {
+  const row = parseKohoRowText(ROW_TEXTS[1])
+  const tx = normalizeKohoTransaction(row, 'koho:spending')
+  assert.equal(tx.date, '2026-11-20')
+  assert.equal(tx.amount, -45)
+  assert.equal(tx.direction, 'debit')
+  assert.equal(tx.name, 'Flowave Digital')
+  assert.equal(tx.category.primary, 'GENERAL_SERVICES')
+  const refund = normalizeKohoTransaction(parseKohoRowText(ROW_TEXTS[0]), 'koho:spending')
+  assert.equal(refund.amount, 12.34)
+  assert.equal(refund.direction, 'credit')
+  assert.equal(refund.category.primary, 'GENERAL_MERCHANDISE')
+})
+
+test('normalizeKohoTransaction skips rows with an unparseable date or amount', () => {
+  assert.equal(normalizeKohoTransaction({ date: 'soon', description: 'X', amountText: '-$1.00' }, 'koho:spending'), null)
+  assert.equal(normalizeKohoTransaction({ date: '2026-12-05', description: 'X', amountText: '1.00' }, 'koho:spending'), null)
+})
+
+test('kohoCategory maps keywords and KOHO labels, and falls back to UNKNOWN', () => {
+  assert.equal(kohoCategory('SHELL', -45).primary, 'TRANSPORTATION')
+  assert.equal(kohoCategory('SHELL', -45).detailed, 'GAS')
+  assert.equal(kohoCategory('LOBLAWS', -86.2).primary, 'FOOD_AND_DRINK')
+  assert.equal(kohoCategory('INTERAC E-TRANSFER', -50).primary, 'TRANSFER_OUT')
+  assert.equal(kohoCategory('INTERAC E-TRANSFER', 50).primary, 'TRANSFER_IN')
+  assert.equal(kohoCategory('PAYROLL ACME CORP', 1850).primary, 'INCOME')
+  assert.equal(kohoCategory('Amazon Mktplace Pmts', -45, 'Retail').primary, 'GENERAL_MERCHANDISE')
+  assert.equal(kohoCategory('Flowave Digital', -45, 'Bills and Services').primary, 'GENERAL_SERVICES')
+  assert.equal(kohoCategory('KOHO Save Interest', 5, 'Interest').primary, 'INCOME')
+  assert.equal(kohoCategory('E-Transfer From: X', -50, 'Other').primary, 'TRANSFER_OUT')
+  assert.equal(kohoCategory('SOME RANDOM SHOP', -10).primary, 'UNKNOWN')
+  assert.equal(kohoCategory('SOME RANDOM SHOP', -10, 'Other').primary, 'UNKNOWN')
+})
+
+test('extractBalance reads the amount after the label and never mistakes a transaction for the balance', () => {
+  assert.equal(extractBalance('Spendable balance\n$1,234.56\nAdd money\nCards', 'Spendable balance'), 1234.56)
+  assert.equal(extractBalance('Spendable balance\n$1,234.56\nAdd money\nCards\nLatest activity\nFlowave Digital\n$45.00', 'Spendable balance'), 1234.56)
+  assert.equal(extractBalance('Spendable balance\n••••\nAdd money\nCards\nLatest activity\nFlowave Digital\n$45.00', 'Spendable balance'), null)
+  assert.equal(extractBalance('Some other card\n$99.00', 'Spendable balance'), null)
+  assert.equal(extractBalance('$99.00'), 99)
+  assert.equal(extractBalance('Balance\n-$12.00', 'Balance'), -12)
+  assert.equal(extractBalance('Balance\n($5.00)', 'Balance'), -5)
+  assert.equal(extractBalance('No money here', 'Spendable balance'), null)
+})
+
+test('normalizeKohoAccount builds a LinkedAccount and keeps a configured id', () => {
+  const a = normalizeKohoAccount({ id: 'koho:spending', name: 'Koho Spending', balanceText: '$1,234.56', mask: '…1234' }, 0)
+  assert.equal(a.id, 'koho:spending')
+  assert.equal(a.institution, 'Koho')
+  assert.equal(a.class, 'cash')
+  assert.equal(a.subtype, 'checking')
+  assert.equal(a.balance, 1234.56)
+  assert.equal(a.available, 1234.56)
+  assert.equal(a.mask, '1234')
+  assert.equal(a.currency, 'CAD')
+  const s = normalizeKohoAccount({ name: 'Koho Savings', balanceText: '$500.00' }, 1)
+  assert.equal(s.id, 'koho:koho-savings')
+  assert.equal(s.subtype, 'savings')
+  const numeric = normalizeKohoAccount({ id: 'koho:spending', name: 'Koho Spending', balance: 1234.56 }, 2)
+  assert.equal(numeric.balance, 1234.56)
+  assert.equal(normalizeKohoAccount({ name: '', balanceText: '$1.00' }, 3), null)
+  assert.equal(normalizeKohoAccount({ name: 'Koho Spending', balanceText: 'n/a' }, 4), null)
+})
+
+test('dedupeTransactions collapses identical rows and keeps the first', () => {
+  const txs = RAW_TXS.map((r) => normalizeKohoTransaction(r, 'koho:spending')).filter(Boolean)
+  assert.equal(txs.length, 6)
+  const { list, removed } = dedupeTransactions(txs)
+  assert.equal(list.length, 5)
+  assert.equal(removed, 1)
+  assert.equal(list.filter((t) => t.name === 'TIM HORTONS #1234' && t.date === '2026-12-05').length, 1)
+})
+
+test('buildLinkedPayload passes the real server validator', () => {
+  const accounts = [normalizeKohoAccount({ id: 'koho:spending', name: 'Koho Spending', balanceText: '$1,234.56', mask: '1234' }, 0)]
+  const txs = RAW_TXS.map((r) => normalizeKohoTransaction(r, 'koho:spending')).filter(Boolean)
+  const { list } = dedupeTransactions(txs)
+  const payload = buildLinkedPayload({ accounts, transactions: list, windowFrom: '2026-09-07', windowTo: '2026-12-06', syncedAt: '2026-12-06T12:00:00.000Z' })
+  assert.equal(payload.format, 'levels-linked-v1')
+  assert.equal(payload.institutions[0].name, 'Koho')
+  assert.equal(validateSync(payload), null)
+  assert.equal(validateSync({ ...payload, format: 'wrong' }), 'format must be "levels-linked-v1"')
+  assert.equal(validateSync({ ...payload, transactions: [{ id: 'x', date: '2026-12-06' }] }), 'every transaction needs id, date and numeric amount')
+})
+
+test('txId is stable for the same input and changes with description', () => {
+  const base = { date: '2026-12-05', amount: -4.75, description: 'TIM HORTONS #1234' }
+  assert.equal(txId('koho:spending', base), txId('koho:spending', base))
+  assert.notEqual(txId('koho:spending', base), txId('koho:spending', { ...base, description: 'STARBUCKS' }))
+})
+
+test('withLastKnownBalances carries a txOnly account forward and omits one with no previous balance', () => {
+  const fresh = [normalizeKohoAccount({ id: 'koho:spending', name: 'Koho Spending', balance: 100 }, 0)]
+  const txOnly = [
+    { id: 'koho:savings', name: 'Koho Savings', reason: 'no-balance-selector' },
+    { id: 'koho:cover', name: 'Koho Cover', reason: 'balance-unreadable' },
+  ]
+  const stored = [
+    { id: 'koho:savings', name: 'Koho Savings', balance: 250.5, mask: '9876' },
+    { id: 'koho:spending', name: 'Koho Spending', balance: 90 },
+  ]
+  const { accounts, carried, omitted } = withLastKnownBalances(fresh, txOnly, stored)
+  assert.equal(accounts.length, 2)
+  assert.equal(accounts.find((a) => a.id === 'koho:savings').balance, 250.5)
+  assert.equal(accounts.find((a) => a.id === 'koho:savings').mask, '9876')
+  assert.deepEqual(carried, ['koho:savings'])
+  assert.deepEqual(omitted, ['koho:cover'])
+  // A stored balance that is not a number is not carried.
+  const { omitted: omitted2 } = withLastKnownBalances([], [{ id: 'koho:savings', name: 'Koho Savings' }], [{ id: 'koho:savings', balance: 'n/a' }])
+  assert.deepEqual(omitted2, ['koho:savings'])
+  // The carried accounts still pass the real server validator.
+  const payload = buildLinkedPayload({ accounts, transactions: [], windowFrom: '2026-09-07', windowTo: '2026-12-06', syncedAt: '2026-12-06T12:00:00.000Z' })
+  assert.equal(validateSync(payload), null)
+})
+
+test('printBalanceProbe shows the parent context that identifies each amount', () => {
+  const lines = []
+  const orig = console.log
+  console.log = (...a) => lines.push(a.join(' '))
+  try {
+    printBalanceProbe([
+      { url: '/transactions', amountContexts: [{ amount: { tag: 'div', cls: 'type-title-medium' }, parent: { tag: 'div', cls: 'flex flex-col', text: 'Spendable balance\n[amount]' }, siblings: [] }] },
+      { url: '/savings', amountContexts: [] },
+    ])
+  } finally {
+    console.log = orig
+  }
+  const out = lines.join('\n')
+  assert.match(out, /BALANCE PROBE/)
+  assert.match(out, /Spendable balance/)
+  assert.match(out, /no standalone amounts found/)
+  assert.doesNotMatch(out, /\$1/)
+})
+
+

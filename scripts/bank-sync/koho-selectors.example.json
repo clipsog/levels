@@ -1,0 +1,32 @@
+{
+ "_comment": "Built from the real KOHO pages (discover 2026-12-06, auto, 3 pages). Spending's balance is the 'Spendable balance' card; the amount is read from the card text, anchored to the label. Savings has no balance selector yet \u2014 the /savings capture shows Interest earned / Vault / RoundUps amounts but no clear main-balance element, so Savings is skipped until the balance probe in the discover output pins it down. The history page renders rows lazily; the sync scrolls to load them.",
+ "accounts": {
+  "pages": [
+   {
+    "activityUrl": "https://web.koho.ca/transactions",
+    "balance": "div.rounded-12.bg-surface-default:has-text(\"Spendable balance\")",
+    "balanceAfter": "Spendable balance",
+    "id": "koho:spending",
+    "name": "Koho Spending",
+    "url": "https://web.koho.ca/transactions"
+   },
+   {
+    "activityUrl": "https://web.koho.ca/savings",
+    "balance": "",
+    "balanceAfter": "",
+    "id": "koho:savings",
+    "name": "Koho Savings",
+    "url": "https://web.koho.ca/savings"
+   }
+  ]
+ },
+ "login": {
+  "loggedIn": "a[href=\"/transactions\"]",
+  "loginForm": "",
+  "twoFactor": ""
+ },
+ "transactions": {
+  "nextPage": "",
+  "row": "button.rounded-8.group"
+ }
+}
