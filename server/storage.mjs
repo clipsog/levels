@@ -1,20 +1,29 @@
 /**
- * Levels storage: file (default, local-only) or Postgres (opt-in).
+ * Levels storage: sqlite (local-first default), file (legacy JSON), or postgres (opt-in).
  * The rest of the server only uses loadState/saveState/deleteState and never
- * touches Postgres or the filesystem directly.
- * File mode never opens a database connection. Postgres mode is only
- * active when LEVELS_STORAGE=postgres.
- * The stored value is opaque JSON: in encrypted mode it is a ciphertext
- * envelope, and this module never tries to read inside it.
+ * touches SQLite, Postgres, or the filesystem directly.
+ *
+ * In `sqlite` mode, if `data/levels.sqlite` has no row for a profile yet,
+ * `loadState` falls back to reading the legacy `data/state-<profile>.json`
+ * without deleting it, so existing vaults continue working seamlessly until
+ * migrated via `npm run db:migrate:sqlite`.
  */
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'fs'
 import path from 'path'
 import { fileURLToPath } from 'url'
+import { deleteSqliteState, loadSqliteState, saveSqliteState, sqliteFileFor } from './sqlite.mjs'
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
 export const DATA_DIR = process.env.LEVELS_DATA_DIR || path.join(ROOT, 'data')
-export const STORAGE_MODE =
-  (process.env.LEVELS_STORAGE ?? 'file').trim().toLowerCase() === 'postgres' ? 'postgres' : 'file'
+
+function resolveStorageMode(raw = process.env.LEVELS_STORAGE) {
+  const v = String(raw ?? 'sqlite').trim().toLowerCase()
+  if (v === 'postgres') return 'postgres'
+  if (v === 'file') return 'file'
+  return 'sqlite'
+}
+
+export const STORAGE_MODE = resolveStorageMode()
 export function getStorageMode() {
   return STORAGE_MODE
 }
@@ -96,17 +105,29 @@ async function deletePostgres(profileKey) {
 }
 
 export async function loadState(profileKey) {
-  return STORAGE_MODE === 'postgres' ? loadPostgres(profileKey) : loadFile(profileKey)
+  if (STORAGE_MODE === 'postgres') return loadPostgres(profileKey)
+  if (STORAGE_MODE === 'file') return loadFile(profileKey)
+  const dbPath = sqliteFileFor(DATA_DIR)
+  const fromDb = loadSqliteState(dbPath, profileKey)
+  if (fromDb !== null) return fromDb
+  return loadFile(profileKey)
 }
+
 export async function saveState(profileKey, state) {
-  return STORAGE_MODE === 'postgres' ? savePostgres(profileKey, state) : saveFile(profileKey, state)
+  if (STORAGE_MODE === 'postgres') return savePostgres(profileKey, state)
+  if (STORAGE_MODE === 'file') return saveFile(profileKey, state)
+  return saveSqliteState(sqliteFileFor(DATA_DIR), profileKey, state)
 }
+
 export async function deleteState(profileKey) {
-  return STORAGE_MODE === 'postgres' ? deletePostgres(profileKey) : deleteFile(profileKey)
+  if (STORAGE_MODE === 'postgres') return deletePostgres(profileKey)
+  if (STORAGE_MODE === 'file') return deleteFile(profileKey)
+  return deleteSqliteState(sqliteFileFor(DATA_DIR), profileKey)
 }
 
 export async function storageHealth() {
   if (STORAGE_MODE === 'file') return { ok: true, storage: 'file', file: fileFor('default') }
+  if (STORAGE_MODE === 'sqlite') return { ok: true, storage: 'sqlite', file: sqliteFileFor(DATA_DIR) }
   try {
     const pool = await getPool()
     await pool.query('select 1')
