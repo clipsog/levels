@@ -64,3 +64,6 @@ notes/
 .tokens/
 cookies/
 sessions/
+
+# Restore safety copies (contain real data, never commit)
+levels-backups/
