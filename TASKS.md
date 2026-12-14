@@ -27,15 +27,15 @@ Branch: `multi-bank`.
 - [x] Koho re-sync tests: no duplicates, category overrides preserved (`8137fb5`)
 - [x] Backup fix: `npm run db:backup` now backs up every `app_state` row, including linked bank data (`6325739`)
 - [x] `multi-bank` pushed to GitHub
+- [x] Documented canonical transaction format in `docs/transaction-format.md`
+- [x] Added `npm run db:restore` with safety copy and tests (`scripts/restore-sqlite.mjs`)
 
 ## Next steps (Month 1)
 
 - [ ] Owner checks the app: unlock Levels and confirm accounts, balances, transactions and categories look right after the SQLite migration. Keep the old `data/state-*.json` files until confirmed.
 - [ ] Open a PR from `multi-bank` into `main` and merge it (only with the owner's OK).
-- [ ] Month 1 wk 2: review the canonical transaction format (account, date, amount, currency, merchant, category, source, hash) and document it.
 - [ ] Month 1 wk 3: Koho import via login sync (not CSV) with duplicate detection and editable auto-categories. Verify end to end on real data; improve anything missing.
 - [ ] Month 1 wk 3: optional local auto-categorization of transactions, tested on the owner's own data.
-- [ ] Month 1 wk 4: add a restore command for the encrypted backup (`npm run db:backup` writes all profiles; there is no restore yet). Restoring must never overwrite current data without a safety copy.
 - [ ] Month 1 wk 4: update README and docs (local storage, migration, backup/restore, bank sync).
 - [ ] Month 1 wk 4: prepare the repo for publishing (owner decides when).
 - [ ] After publishing: the old JSON files can be deleted only after the owner confirms the migration worked.
@@ -43,5 +43,6 @@ Branch: `multi-bank`.
 ## Notes / blockers
 
 - The main vault (`default`) is encrypted in the browser with AES-GCM. Linked bank data (`default:linked`) is stored **unencrypted** on disk by design, for headless bank sync. Backup files therefore contain plaintext linked data and are written with mode 0600. Encrypting linked data at rest is an open improvement.
-- Backups live in `~/levels-backups/`. A pre-migration copy is in `~/levels-backups/pre-sqlite-2026-12-14_175930/`.
+- Backups live in `~/levels-backups/`. A pre-migration copy is in `~/levels-backups/pre-sqlite-2026-12-14_175930/`. Restore safety copies go to `~/levels-backups/pre-restore/`.
 - Never touch or commit `data/` (real data, bank browser profile, app icons).
+- `npm run db:restore` implemented with validation, safety copy, and full test coverage.

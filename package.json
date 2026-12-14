@@ -19,6 +19,7 @@
     "db:migrate": "node scripts/migrate.mjs",
     "db:migrate:sqlite": "node scripts/migrate-to-sqlite.mjs",
     "db:backup": "node scripts/backup-sqlite.mjs",
+    "db:restore": "node scripts/restore-sqlite.mjs",
     "db:push-state": "node scripts/push-state-to-db.mjs",
     "migrate:local": "node scripts/migrate-to-local.mjs",
     "verify:local": "node scripts/verify-local-state.mjs",
