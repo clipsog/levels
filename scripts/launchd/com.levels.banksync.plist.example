@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- EXAMPLE ONLY — not installed. Copy to ~/Library/LaunchAgents/ and adjust the paths, then: launchctl load ~/Library/LaunchAgents/com.levels.banksync.plist
+     Runs the local sync for every connected bank (KOHO and any bank added from Connect a bank) every 6 hours, headless. It only works while the Levels server is running (npm run dev:full).
+     If the bank session expired, the run fails with NEEDS_SIGNIN in /tmp/levels-banksync.log — press "Sign in again" for that bank in Levels (or run run.mjs --bank <id> --headed). -->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.levels.banksync</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/opt/homebrew/bin/node</string>
+    <string>/path/to/levels/scripts/bank-sync/run-all.mjs</string>
+  </array>
+  <key>WorkingDirectory</key>
+  <string>/path/to/levels</string>
+  <key>StartInterval</key>
+  <integer>21600</integer>
+  <key>StandardOutPath</key>
+  <string>/tmp/levels-banksync.log</string>
+  <key>StandardErrorPath</key>
+  <string>/tmp/levels-banksync.log</string>
+</dict>
+</plist>

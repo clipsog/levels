@@ -27,3 +27,40 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Local data only (never commit): everything under data/ except the app icons.
+# (Bank-sync payloads and the FX cache were already ignored; this covers
+#  server.log, launch.log, server.pid and anything else that lands in data/.)
+data/*
+!data/*.icns
+!data/Levels.iconset/
+!data/Levels.iconset/*
+
+# Bank browser profile (dedicated Playwright Chromium profile — session cookies live here)
+data/bank-browser/
+# Bank sync working files (discover output, selectors, last-run status)
+data/bank-sync/
+
+# bank sync payloads (private, deleted after import)
+data/bank-sync*.json
+
+# Sync button webhook secrets (local only)
+.sync-webhook.json
+# cached USD/CAD rate
+data/fx-cache.json
+
+# Local notes and reports (never commit)
+notes/
+
+# Databases, tokens, cookies, and session artifacts
+*.sqlite
+*.sqlite3
+*.db
+*.token
+*.tokens
+*.cookie
+*.cookies
+*.session
+.tokens/
+cookies/
+sessions/

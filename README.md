@@ -1,5 +1,13 @@
 # Levels
 
+Personal finance + investing dashboard (rebuilt Oct 10, 2026).
+
+- Tabs: Overview, Accounts, Cash flow, Budget, Debt, Credit, Investing (Holdings, Watchlist, Earnings log).
+- Run locally: `npm run dev:full` (API on :8787, UI on http://127.0.0.1:5176).
+- Data: one JSON document (version 4, see `src/state.ts`) saved via `PUT /api/state` to Postgres (`app_state` table), with a copy in localStorage (`levels-v4`). Old version-3 data is migrated automatically on first load (`migrateLegacy`).
+- Watchlist seed: `src/data/watchlist.json`.
+- Previous app archived at `~/levels-archive-20261010/`.
+
 ## Deploy on [Render](https://render.com)
 
 1. New **Web Service** → connect this repo.
@@ -11,6 +19,20 @@
 Production serves the Vite build from the same process as the API, so the UI keeps calling **`/api/state`** on the same host (no extra `VITE_*` URL).
 
 **Render health check:** use **`/health`** (always 200 if the process is up). **`/health/db`** checks Postgres/Supabase (503 if the DB is down — use that for monitoring, not as Render’s only health URL, or deploys can loop when `DATABASE_URL` is wrong).
+
+### Keep Render awake (optional)
+
+This repo includes a GitHub Action keepalive job:
+
+- Workflow: `.github/workflows/render-keepalive.yml`
+- Schedule: every 10 minutes
+- Target: your service health URL (recommended: `/health`)
+
+Set this repo secret in GitHub:
+
+- `RENDER_KEEPALIVE_URL` = `https://YOUR-SERVICE.onrender.com/health`
+
+Then the workflow will ping periodically and reduce cold starts from inactivity.
 
 ---
 
@@ -54,7 +76,7 @@ npm run dev:full
 
 **Assets** (scheduler app) lives next to this repo:
 
-- Folder: `/Users/duboisca/.gemini/antigravity/scratch/value-scheduler`
+- Folder: `../.gemini/antigravity/scratch/value-scheduler` (relative to the repo, or your local checkout)
 - Dev URL: `http://localhost:5190/`
 
 One command starts **API + Levels + Assets**:
@@ -73,10 +95,10 @@ Or run the helper script:
 
 ### Keep dev stack “always on” (optional, macOS)
 
-Copy `scripts/launchd/com.duboisca.levels-assets.plist.example` to `~/Library/LaunchAgents/`, adjust paths if needed, then:
+Copy `scripts/launchd/com.levels.assets.plist.example` to `~/Library/LaunchAgents/`, adjust paths if needed, then:
 
 ```bash
-launchctl load ~/Library/LaunchAgents/com.duboisca.levels-assets.plist
+launchctl load ~/Library/LaunchAgents/com.levels.assets.plist
 ```
 
 Stop with `launchctl unload ...`. Logs go to `/tmp/levels-assets-dev.log`.
@@ -155,3 +177,13 @@ When ready for production:
 1. Create a Supabase project and run `npm run db:migrate` with `DATABASE_URL` set (or paste `db/init/001_schema.sql` in the Supabase SQL editor).
 2. Point the API at Supabase using `DATABASE_URL`.
 3. Add auth + row-level security policies before exposing writes publicly.
+
+## Local bank sync
+
+Levels pulls bank balances and transactions straight from your bank's website, on your Mac, with a dedicated browser. No aggregator (no Plaid), no Grok, no cloud. Nothing leaves the Mac.
+
+- KOHO first, Desjardins next. One adapter per bank in `scripts/bank-sync/<bank>.mjs`.
+- Runner: `node scripts/bank-sync/run.mjs --bank koho [--headed] [--discover] [--dry-run]`.
+- First time: `--discover --headed` (sign in by hand, capture page structure), fill in `data/bank-sync/koho-selectors.json` from the discover output, then `--dry-run`, then a real run.
+- Turn it on for the Sync button: `LEVELS_SYNC_MODE=local`, restart the server. Unset it to go back to the Grok webhook.
+- Full guide: `docs/local-bank-sync.md` — first login, 2FA, what to do when a bank site changes, and that it's for your own accounts only.
