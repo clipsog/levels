@@ -108,12 +108,45 @@ Do not guess selectors. If a page changed a lot, re-discover rather than patchin
 
 This sync is for **your own accounts only**, on your own Mac. It reads balances and transactions and never moves money, never changes anything at the bank, and never shares anything with anyone. Each bank gets its own adapter in `scripts/bank-sync/<bank>.mjs` — KOHO first, Desjardins next.
 
+## Local-first storage, backup & restore
+
+Levels stores all data locally in an encrypted SQLite database (`data/levels.sqlite`):
+
+- **Encrypted vault** (`default` profile): AES-256-GCM, key derived from your passphrase via PBKDF2-SHA256 (600,000 iterations).
+- **Linked bank data** (`default:linked`): stored unencrypted for headless bank sync; included in backups but flagged as plaintext.
+- **Automatic migration**: `npm run db:migrate:sqlite` converts legacy JSON files (`data/state-*.json`) to SQLite.
+
+### Backup
+
+```bash
+npm run db:backup
+```
+
+- Creates an encrypted backup of all profiles (vault + linked data) to `~/levels-backups/levels-encrypted-backup-<timestamp>.json`.
+- Written with 0600 permissions.
+- Refuses to run if the vault is not encrypted.
+- Linked data is included as plaintext (flagged in the backup file).
+
+### Restore
+
+```bash
+npm run db:restore --file ~/levels-backups/levels-encrypted-backup-<timestamp>.json
+```
+
+- Validates backup format and version.
+- Creates a timestamped safety copy of the current database in `~/levels-backups/pre-restore/` before any changes.
+- Restores all profiles (encrypted vaults + linked plaintext data).
+- Never overwrites current data without a safety copy.
+
 ## Files
 
 - `scripts/bank-sync/run.mjs` — the runner (CLI + the thing the server spawns).
-- `scripts/bank-sync/koho.mjs` — the KOHO adapter (normalize, dedupe, scrape, discover).
+- `scripts/bank-sync/providers/koho.mjs` — the KOHO adapter (normalize, dedupe, scrape, discover).
 - `scripts/bank-sync/shared.mjs` — hashing, dates, atomic JSON writes.
 - `scripts/bank-sync/koho-selectors.example.json` — selector template (real selectors live in git-ignored `data/bank-sync/koho-selectors.json`).
 - `server/local-sync.mjs` — POST /api/bank-sync/run + GET /api/bank-sync/run (loopback only).
 - `server/sync-mode.mjs` — `LEVELS_SYNC_MODE` (`local` vs `webhook`, default `webhook`).
 - `scripts/launchd/com.levels.banksync.plist.example` — optional 6-hour schedule (not installed).
+- `scripts/backup-sqlite.mjs` — creates encrypted backup (`npm run db:backup`).
+- `scripts/restore-sqlite.mjs` — restores from backup with safety copy (`npm run db:restore`).
+- `scripts/categorization-rules.mjs` — local auto-categorization rules (merchant/description keywords).

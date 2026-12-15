@@ -4,9 +4,33 @@ Personal finance + investing dashboard (rebuilt Oct 10, 2026).
 
 - Tabs: Overview, Accounts, Cash flow, Budget, Debt, Credit, Investing (Holdings, Watchlist, Earnings log).
 - Run locally: `npm run dev:full` (API on :8787, UI on http://127.0.0.1:5176).
-- Data: one JSON document (version 4, see `src/state.ts`) saved via `PUT /api/state` to Postgres (`app_state` table), with a copy in localStorage (`levels-v4`). Old version-3 data is migrated automatically on first load (`migrateLegacy`).
+- **Local-first storage**: encrypted AES-256-GCM vault in SQLite (`data/levels.sqlite`). Each profile is an encrypted envelope; linked bank data is stored unencrypted for headless sync. Automatic migration from legacy JSON files.
 - Watchlist seed: `src/data/watchlist.json`.
 - Previous app archived at `~/levels-archive-20261010/`.
+
+## Local-first storage
+
+Levels stores all data locally on your Mac:
+
+- **Encrypted vault** (`default` profile): AES-256-GCM, key derived from your passphrase via PBKDF2-SHA256 (600,000 iterations). Never leaves your machine.
+- **Linked bank data** (`default:linked`): stored unencrypted for headless bank sync; included in backups but flagged as plaintext.
+- **SQLite database** (`data/levels.sqlite`): WAL mode, 0600 permissions. Replaces legacy JSON files (`data/state-*.json`).
+- **Automatic migration**: `npm run db:migrate:sqlite` converts existing JSON files to SQLite.
+
+## Backup & Restore
+
+```bash
+# Create encrypted backup of all profiles (vault + linked data)
+npm run db:backup
+
+# Restore from backup (creates safety copy first)
+npm run db:restore --file ~/levels-backups/levels-encrypted-backup-<timestamp>.json
+```
+
+- Backups written to `~/levels-backups/` with 0600 permissions.
+- `db:backup` refuses to run if the vault is not encrypted.
+- `db:restore` validates backup format/version, creates a timestamped safety copy of the current database before any changes, then restores all profiles.
+- Safety copies stored in `~/levels-backups/pre-restore/`.
 
 ## Deploy on [Render](https://render.com)
 
@@ -182,8 +206,43 @@ When ready for production:
 
 Levels pulls bank balances and transactions straight from your bank's website, on your Mac, with a dedicated browser. No aggregator (no Plaid), no Grok, no cloud. Nothing leaves the Mac.
 
-- KOHO first, Desjardins next. One adapter per bank in `scripts/bank-sync/<bank>.mjs`.
+- KOHO first, Desjardins next. One adapter per bank in `scripts/bank-sync/providers/<bank>.mjs`.
 - Runner: `node scripts/bank-sync/run.mjs --bank koho [--headed] [--discover] [--dry-run]`.
 - First time: `--discover --headed` (sign in by hand, capture page structure), fill in `data/bank-sync/koho-selectors.json` from the discover output, then `--dry-run`, then a real run.
 - Turn it on for the Sync button: `LEVELS_SYNC_MODE=local`, restart the server. Unset it to go back to the Grok webhook.
 - Full guide: `docs/local-bank-sync.md` — first login, 2FA, what to do when a bank site changes, and that it's for your own accounts only.
+
+## Adding a bank
+
+Two kinds of bank providers:
+
+| Kind | Banks | Code | Status |
+|------|-------|------|--------|
+| **Tuned** | KOHO | `scripts/bank-sync/providers/koho.mjs` — hand-written selectors and parsing | Supported |
+| **Auto-connect** | RBC, TD, Desjardins, BMO, Scotiabank, CIBC, National Bank, Tangerine, Simplii, EQ Bank, Wealthsimple | `scripts/bank-sync/providers/generic.mjs` + entry in `banks.mjs` | **Beta, untested** |
+
+Auto-connect banks have not been tried on their real sites yet. Expect the first connect to need a second try or a tuned provider.
+
+### To add an auto-connect bank:
+
+1. Find the bank's real sign-in URL from a public source (the bank's own site).
+2. Add an entry to `BANKS` in `scripts/bank-sync/providers/banks.mjs`:
+   ```js
+   { id: 'mybank', name: 'My Bank', loginUrl: 'https://…', hosts: ['mybank.com'], loginUrlSource: 'where you confirmed it' }
+   ```
+   `id` must match `/^[a-z0-9][a-z0-9_-]{0,31}$/`. `hosts` are domains a signed-in page can be on (subdomains match).
+3. Run `npm run test:bank-sync` and `npm run build`.
+4. Connect from the app, or by hand: `node scripts/bank-sync/run.mjs --bank mybank --headed`.
+
+### To create a tuned provider (when auto-connect is unreliable):
+
+1. Copy the shape of `providers/koho.mjs`. A provider exports an object with `id`, `name`, `loginUrl`, `hosts`, `tuned: true`, `beta: false`, and methods: `isLoggedIn`, `ensureLogin`, `listAccounts`, `readTransactions`, `dedupeTransactions`, `withLastKnownBalances`, `buildPayload`, plus optional `discover`, `probe`, `session`.
+2. Use `node scripts/bank-sync/run.mjs --bank <id> --discover --headed` to capture selectors into `data/bank-sync/<id>-selectors.json`.
+3. Register in `providers/index.mjs` (`LIST`) instead of `banks.mjs` entry.
+4. Add offline tests with fixture pages (see `test/fixtures/banks/` and `test/bank-sync-generic.test.mjs`). Never commit real bank pages or data.
+
+Rules every provider follows:
+- Never type, store, or log passwords or 2FA codes.
+- Read-only navigation: never click anything that could move money or change settings.
+- During sync, only network traffic is the bank's site and `127.0.0.1`.
+- Progress messages never contain balances, amounts, or account numbers.
