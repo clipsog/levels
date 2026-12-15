@@ -29,15 +29,17 @@ Branch: `multi-bank`.
 - [x] `multi-bank` pushed to GitHub
 - [x] Documented canonical transaction format in `docs/transaction-format.md`
 - [x] Added `npm run db:restore` with safety copy and tests (`scripts/restore-sqlite.mjs`)
+- [x] Fixed Koho sync bug: txOnly accounts (e.g. Savings with no balance selector) now included in payload with balance 0
+- [x] Added local auto-categorization rules module (`scripts/categorization-rules.mjs`) with tests
+- [x] Updated README and docs/local-bank-sync.md for local-first storage, backup/restore, adding a bank
+- [x] Added SECURITY.md with data policy, backup/restore details, known limitations
+- [x] Verified .gitignore covers all local data; no secrets in tracked files
 
 ## Next steps (Month 1)
 
 - [ ] Owner checks the app: unlock Levels and confirm accounts, balances, transactions and categories look right after the SQLite migration. Keep the old `data/state-*.json` files until confirmed.
 - [ ] Open a PR from `multi-bank` into `main` and merge it (only with the owner's OK).
 - [ ] Month 1 wk 3: Koho import via login sync (not CSV) with duplicate detection and editable auto-categories. Verify end to end on real data; improve anything missing.
-- [ ] Month 1 wk 3: optional local auto-categorization of transactions, tested on the owner's own data.
-- [ ] Month 1 wk 4: update README and docs (local storage, migration, backup/restore, bank sync).
-- [ ] Month 1 wk 4: prepare the repo for publishing (owner decides when).
 - [ ] After publishing: the old JSON files can be deleted only after the owner confirms the migration worked.
 
 ## Notes / blockers
