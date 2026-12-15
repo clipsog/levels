@@ -6,12 +6,15 @@ import {
   dedupeTransactions,
   extractBalance,
   kohoCategory,
+  listAccounts,
   normalizeKohoAccount,
   normalizeKohoTransaction,
   parseKohoAmount,
   parseKohoDate,
   parseKohoRowText,
   printBalanceProbe,
+  readSavingsBalance,
+  sumCardBalances,
   txId,
   withLastKnownBalances,
 } from '../scripts/bank-sync/koho.mjs'
@@ -436,6 +439,106 @@ test('KOHO transactions with different accounts but same date/amount/description
   assert.notEqual(spendingTx.id, savingsTx.id)
   assert.equal(spendingTx.accountId, 'koho:spending')
   assert.equal(savingsTx.accountId, 'koho:savings')
+})
+
+/* Savings balance: Vault + RoundUps cards, Interest earned ignored. */
+
+const SAVINGS_CARDS_BOTH = {
+  'Interest earned': 'Interest earned $3.21',
+  Vault: 'Vault $500.00',
+  RoundUps: 'RoundUps $27.50',
+}
+
+test('sumCardBalances sums Vault + RoundUps anchored to h2 titles and ignores Interest earned', () => {
+  assert.equal(sumCardBalances(SAVINGS_CARDS_BOTH), 527.5)
+  // Order in the object must not matter — the h2 title anchors each amount.
+  assert.equal(sumCardBalances({ RoundUps: 'RoundUps $27.50', Vault: 'Vault $500.00', 'Interest earned': 'Interest earned $3.21' }), 527.5)
+  // A $0 card is a real zero, not a missing card.
+  assert.equal(sumCardBalances({ Vault: 'Vault $0.00', RoundUps: 'RoundUps $27.50' }), 27.5)
+  // The amount belongs to the card named by its title, not the first $ on the page.
+  assert.equal(sumCardBalances({ Vault: 'Interest earned $3.21 Vault $500.00', RoundUps: 'RoundUps $27.50' }), 527.5)
+})
+
+test('sumCardBalances returns null when a card is missing or hidden (masked) — never a partial sum', () => {
+  // One card missing entirely.
+  assert.equal(sumCardBalances({ Vault: 'Vault $500.00' }), null)
+  assert.equal(sumCardBalances({ RoundUps: 'RoundUps $27.50' }), null)
+  assert.equal(sumCardBalances({}), null)
+  assert.equal(sumCardBalances(null), null)
+  // Hidden balance: masked, no $ amount after the title.
+  assert.equal(sumCardBalances({ Vault: 'Vault ••••', RoundUps: 'RoundUps $27.50' }), null)
+  assert.equal(sumCardBalances({ Vault: 'Vault $500.00', RoundUps: 'RoundUps ••••••••' }), null)
+  // Present but unreadable (no amount at all).
+  assert.equal(sumCardBalances({ Vault: 'Vault', RoundUps: 'RoundUps $27.50' }), null)
+})
+
+test('readSavingsBalance sums the cards and retries once after revealing a hidden balance', async () => {
+  const entry = { id: 'koho:savings', name: 'Koho Savings', url: 'https://web.koho.ca/savings', balanceCards: { titles: ['Vault', 'RoundUps'] } }
+  const makePage = (cards) => ({
+    evaluate: async (_fn, _arg) => cards,
+  })
+  // Both cards visible.
+  assert.equal((await readSavingsBalance(makePage(SAVINGS_CARDS_BOTH), entry)).balance, 527.5)
+  // One card missing on the page -> null (carry-last-known handles it upstream).
+  assert.equal((await readSavingsBalance(makePage({ Vault: 'Vault $500.00' }), entry)).balance, null)
+  // Hidden (masked) -> null without a working reveal toggle.
+  const hiddenPage = {
+    evaluate: async (_fn, _arg) => ({ Vault: 'Vault ••••', RoundUps: 'RoundUps $27.50' }),
+    locator: () => ({ count: async () => 0 }),
+  }
+  assert.equal((await readSavingsBalance(hiddenPage, entry)).balance, null)
+})
+
+test('listAccounts reads Savings from the Vault + RoundUps cards when no single balance selector is set', async () => {
+  const selectors = {
+    accounts: {
+      pages: [
+        { id: 'koho:savings', name: 'Koho Savings', url: 'https://web.koho.ca/savings', activityUrl: 'https://web.koho.ca/savings', balance: '', balanceAfter: '', balanceCards: { titles: ['Vault', 'RoundUps'] } },
+      ],
+    },
+  }
+  const page = {
+    goto: async () => {},
+    waitForLoadState: async () => {},
+    waitForTimeout: async () => {},
+    evaluate: async (_fn, _arg) => SAVINGS_CARDS_BOTH,
+    locator: () => ({ count: async () => 0 }),
+  }
+  const { accounts, txOnly } = await listAccounts(page, selectors)
+  assert.equal(txOnly.length, 0)
+  const savings = accounts.find((a) => a.id === 'koho:savings')
+  assert.ok(savings)
+  assert.equal(savings.balance, 527.5)
+  assert.equal(savings.subtype, 'savings')
+})
+
+test('listAccounts carries Savings transactions only (balance null) when a card is missing', async () => {
+  const selectors = {
+    accounts: {
+      pages: [
+        { id: 'koho:savings', name: 'Koho Savings', url: 'https://web.koho.ca/savings', activityUrl: 'https://web.koho.ca/savings', balance: '', balanceAfter: '', balanceCards: { titles: ['Vault', 'RoundUps'] } },
+      ],
+    },
+  }
+  const page = {
+    goto: async () => {},
+    waitForLoadState: async () => {},
+    waitForTimeout: async () => {},
+    evaluate: async (_fn, _arg) => ({ Vault: 'Vault $500.00' }), // RoundUps missing
+    locator: () => ({ count: async () => 0 }),
+  }
+  const { accounts, txOnly } = await listAccounts(page, selectors)
+  // Balance is null upstream, so the account becomes txOnly and the existing
+  // carry-last-known-balance behaviour fills it in — never a partial sum.
+  assert.equal(accounts.length, 0)
+  assert.equal(txOnly.length, 1)
+  assert.equal(txOnly[0].id, 'koho:savings')
+  assert.equal(txOnly[0].reason, 'balance-unreadable')
+  const { accounts: carriedAccounts, carried } = withLastKnownBalances(accounts, txOnly, [
+    { id: 'koho:savings', name: 'Koho Savings', balance: 400, mask: '1111' },
+  ])
+  assert.deepEqual(carried, ['koho:savings'])
+  assert.equal(carriedAccounts.find((a) => a.id === 'koho:savings').balance, 400)
 })
 
 

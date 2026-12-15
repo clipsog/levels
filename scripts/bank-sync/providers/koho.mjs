@@ -14,11 +14,14 @@
  * - Second discover run (2026-12-06, auto, 3 pages): the Spending balance lives in
  *   the "Spendable balance" card (div.rounded-12.bg-surface-default); the amount is
  *   read from the card text, anchored to the label, so a hidden balance is skipped
- *   rather than mistaken for a transaction amount. The Savings balance is still
- *   unidentified — the /savings page shows Interest earned / Vault / RoundUps amounts
- *   but no clear main-balance element — so Savings is skipped until the balance probe
- *   in the discover output pins it down. Accounts are pages, not rows: Spending
- *   /transactions, Savings /savings; full activity is /transactions/history.
+ *   rather than mistaken for a transaction amount. The /savings page has no main
+ *   balance: it shows cards (div.rounded-12.bg-surface-accent-primary-muted) titled
+ *   by an h2 — "Interest earned", "Vault", "RoundUps" — with the amount in
+ *   div.type-number-medium. The Savings balance is Vault + RoundUps (Interest
+ *   earned is ignored), each read anchored to its h2 title; if a card is missing
+ *   or hidden the balance is unreadable and the last known balance is carried
+ *   forward instead of guessing a partial sum. Accounts are pages, not rows:
+ *   Spending /transactions, Savings /savings; full activity is /transactions/history.
  * - The history page renders rows lazily (the auto capture found none on first paint)
  *   and has a month selector, so it may be month-scoped; the sync scrolls to load
  *   rows and the dry-run prints the fetched date range, which settles the question.
@@ -147,6 +150,30 @@ export function extractBalance(text, label = '') {
   const m = hay.match(/-?\$[\d,]+\.\d{2}|\(\$[\d,]+\.\d{2}\)/)
   if (!m) return null
   return parseKohoBalance(m[0])
+}
+
+/**
+ * The /savings page has no single main balance: the Vault and RoundUps cards
+ * (div.rounded-12.bg-surface-accent-primary-muted, titled by an h2, amount in
+ * div.type-number-medium) together are the Savings balance; the Interest earned
+ * card is ignored. Anchored by h2 title, never by position, so a layout change
+ * can't silently swap amounts around. Returns the sum, or null when any card is
+ * missing or its amount unreadable/hidden — a partial sum must never be guessed,
+ * so the caller carries the last known balance forward instead.
+ */
+export const SAVINGS_CARD_TITLES = ['Vault', 'RoundUps']
+
+export function sumCardBalances(cardsByTitle, titles = SAVINGS_CARD_TITLES) {
+  if (!cardsByTitle || typeof cardsByTitle !== 'object') return null
+  let total = 0
+  for (const title of titles ?? []) {
+    const text = cardsByTitle[title]
+    if (text == null) return null
+    const v = extractBalance(String(text), title)
+    if (v === null) return null
+    total += v
+  }
+  return total === 0 ? 0 : total
 }
 
 const MONTHS = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 }
@@ -495,6 +522,71 @@ async function tryRehideBalance(page) {
 }
 
 /**
+ * Collect the /savings-style cards by h2 title: {title: cardText}. Each card is
+ * div.rounded-12.bg-surface-accent-primary-muted with an h2 title and the amount
+ * in div.type-number-medium. textContent (not innerText) so a briefly-hidden card
+ * still reports its title; the amount itself is read from the card text anchored
+ * to the title. When a title has two rendered copies, the longer text (the
+ * visible one, with real content) wins. Amounts never leave this page callback
+ * except through the caller's anchored parse — and are never logged.
+ */
+export async function collectCardTexts(page, cardSelector) {
+  const cards = await page.evaluate((cardSel) => {
+    const best = {}
+    for (const card of document.querySelectorAll(cardSel)) {
+      const h = card.querySelector('h2')
+      const title = (h?.textContent ?? '').trim()
+      if (!title) continue
+      const text = (card.textContent ?? '').replace(/\s+/g, ' ').trim()
+      if (text.length > (best[title]?.length ?? 0)) best[title] = text
+    }
+    return best
+  }, cardSelector).catch(() => ({}))
+  return cards && typeof cards === 'object' ? cards : {}
+}
+
+/**
+ * Read a multi-card balance (Savings = Vault + RoundUps): collect the cards,
+ * anchor each amount to its h2 title, and sum. Falls back to the Show-balance
+ * toggle when a card is hidden (masked amount). Returns {balance, revealed,
+ * cardFound}; balance is null unless every card read cleanly — a partial sum is
+ * never guessed, so the caller carries the last known balance forward.
+ */
+export async function readSavingsBalance(page, entry) {
+  const cardSelector = entry.balanceCards?.selector ?? 'div.rounded-12.bg-surface-accent-primary-muted'
+  const titles = entry.balanceCards?.titles ?? SAVINGS_CARD_TITLES
+  let cards = await collectCardTexts(page, cardSelector)
+  let balance = sumCardBalances(cards, titles)
+  let revealed = false
+  if (balance === null) {
+    revealed = await tryRevealBalance(page)
+    if (revealed) {
+      cards = await collectCardTexts(page, cardSelector)
+      balance = sumCardBalances(cards, titles)
+      await tryRehideBalance(page)
+    }
+  }
+  console.log(
+    `Savings cards for ${entry.name ?? entry.id}: ${titles.map((t) => `${t}=${cards[t] != null}`).join(' ')}; balance ${balance === null ? 'unreadable' : 'read'}${revealed ? ' (after revealing)' : ''}.`,
+  )
+  return { balance, revealed, cardFound: cards != null && Object.keys(cards).length > 0 }
+}
+
+/**
+ * Which entries read their balance from titled cards instead of one anchored
+ * label: an explicit `balanceCards: true` (or {titles}) in the selectors, or —
+ * until the live selectors file says otherwise — the built-in Savings entry,
+ * whose Vault + RoundUps sum is stable structure, not a guessed selector.
+ */
+export function savingsCardTitlesFor(entry) {
+  if (entry?.balanceCards === true) return [...SAVINGS_CARD_TITLES]
+  if (Array.isArray(entry?.balanceCards?.titles) && entry.balanceCards.titles.length) return [...entry.balanceCards.titles]
+  if (typeof entry?.balanceCards === 'object' && entry.balanceCards !== null && entry.balanceCards.titles === undefined && entry.id === 'koho:savings') return [...SAVINGS_CARD_TITLES]
+  if (entry?.id === 'koho:savings' && !entry.balance) return [...SAVINGS_CARD_TITLES]
+  return null
+}
+
+/**
  * Read one KOHO account page's balance (entry from selectors.accounts.pages):
  * visits entry.url and reads the balance card, anchored to entry.balanceAfter,
  * falling back to the DOM text and the Show-balance toggle. Returns
@@ -503,6 +595,9 @@ async function tryRehideBalance(page) {
  */
 export async function readKohoBalance(page, entry) {
   await page.goto(entry.url, { waitUntil: 'domcontentloaded', timeout: 30_000 }); await page.waitForLoadState('networkidle', { timeout: 8_000 }).catch(() => {}); await page.waitForTimeout(1_500)
+  if (savingsCardTitlesFor(entry)) {
+    return readSavingsBalance(page, entry)
+  }
   let cardText = await textOf(page.locator(entry.balance))
   let balance = extractBalance(cardText, entry.balanceAfter ?? '')
   if (balance === null && entry.balanceAfter) {
@@ -535,7 +630,9 @@ export async function readKohoBalance(page, entry) {
 /**
  * KOHO accounts are pages, not rows: Spending lives at /transactions, Savings at
  * /savings (see selectors.accounts.pages). Visits each page and reads the balance
- * from that page's own balance card (entry.balance, anchored to entry.balanceAfter).
+ * from that page's own balance card (entry.balance, anchored to entry.balanceAfter);
+ * Savings has no single card, so its balance is the Vault + RoundUps cards read by
+ * h2 title (see readSavingsBalance).
  *
  * A page whose balance cannot be read is NOT dropped: it comes back as a txOnly
  * entry (balance null), so its transactions still sync — the runner carries its
@@ -557,7 +654,10 @@ export async function listAccounts(page, selectors) {
   let skipped = 0
   for (let i = 0; i < pages.length; i++) {
     const entry = pages[i]
-    if (!entry.balance) {
+    // Multi-card pages (Savings: Vault + RoundUps) read via readSavingsBalance even
+    // with no single-card balance selector — the cards are anchored to their h2 titles.
+    const multiCard = savingsCardTitlesFor(entry)
+    if (!entry.balance && !multiCard) {
       console.log(`No balance selector yet for ${entry.name ?? entry.id} — fetching transactions only (balance stays null until the selector is filled in).`)
       if (!entry.activityUrl) {
         skipped++
