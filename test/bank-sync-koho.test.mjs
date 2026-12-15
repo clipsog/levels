@@ -310,6 +310,15 @@ test('KOHO duplicate detection: identical transactions on same day collapse into
   assert.equal(list.length, 1)
   assert.equal(removed, 2)
   assert.equal(list[0].name, 'TIM HORTONS #1234')
+
+  // The server merge is the second line of defence: the same transaction
+  // arriving in two successive syncs must still be stored exactly once.
+  const payload1 = buildLinkedPayload({ accounts, transactions: list, windowFrom: '2026-11-01', windowTo: '2026-12-05', syncedAt: '2026-12-05T12:00:00.000Z' })
+  const first = mergeLinked(null, { ...payload1, scope: 'institution' })
+  const payload2 = buildLinkedPayload({ accounts, transactions: list, windowFrom: '2026-11-01', windowTo: '2026-12-06', syncedAt: '2026-12-06T12:00:00.000Z' })
+  const second = mergeLinked(first, { ...payload2, scope: 'institution' })
+  assert.equal(second.transactions.length, 1)
+  assert.equal(second.history.at(-1).added, 0)
 })
 
 test('KOHO pending to posted transition: pending transaction replaced by posted version on re-sync', () => {
@@ -353,6 +362,19 @@ test('KOHO pending to posted transition: pending transaction replaced by posted 
   assert.equal(second.transactions[0].name, 'PENDING MERCHANT')
   // History should show 0 added (replaced pending with posted)
   assert.equal(second.history.at(-1).added, 0)
+
+  // A third sync re-sending the posted version keeps exactly one posted row.
+  const payloadPostedAgain = buildLinkedPayload({
+    accounts,
+    transactions: [txPosted],
+    windowFrom: '2026-11-01',
+    windowTo: '2026-12-07',
+    syncedAt: '2026-12-07T12:00:00.000Z',
+  })
+  const third = mergeLinked(second, { ...payloadPostedAgain, scope: 'institution' })
+  assert.equal(third.transactions.length, 1)
+  assert.equal(third.transactions[0].pending, false)
+  assert.equal(third.history.at(-1).added, 0)
 })
 
 test('KOHO category overrides survive re-sync via stable transaction ID', () => {
