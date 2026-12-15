@@ -24,6 +24,11 @@ export type BankInfo = {
   progress: { phase: string; message: string; at: string } | null
 }
 
+export type KeychainStatus = {
+  exists: boolean
+  username: string | null
+}
+
 type Resp = { status: number; data: Record<string, unknown> }
 
 async function call(method: string, url: string, body?: unknown): Promise<Resp> {
@@ -66,6 +71,33 @@ export async function syncBank(id: string): Promise<string | null> {
 
 export async function disconnectBank(id: string, removeData: boolean): Promise<string | null> {
   const r = await call('DELETE', `/api/banks/${encodeURIComponent(id)}`, { confirm: id, removeData })
+  return runError(r)
+}
+
+/** Keychain management for bank login credentials. */
+
+/** Check if credentials exist for a bank and get the username. */
+export async function fetchKeychainStatus(bankId: string): Promise<KeychainStatus | null> {
+  const r = await call('GET', `/api/keychain/${encodeURIComponent(bankId)}`)
+  if (r.status !== 200) return null
+  return { exists: !!r.data.exists, username: (r.data.username as string) ?? null }
+}
+
+/** Save or update credentials for a bank in the macOS Keychain. */
+export async function saveKeychainCredentials(bankId: string, username: string, password: string): Promise<string | null> {
+  const r = await call('POST', `/api/keychain/${encodeURIComponent(bankId)}`, { username, password })
+  return runError(r)
+}
+
+/** Remove credentials for a bank from the macOS Keychain. */
+export async function deleteKeychainCredentials(bankId: string): Promise<string | null> {
+  const r = await call('DELETE', `/api/keychain/${encodeURIComponent(bankId)}`)
+  return runError(r)
+}
+
+/** Submit a 2FA code for a pending request. */
+export async function submitTwofaCode(bankId: string, code: string): Promise<string | null> {
+  const r = await call('PUT', `/api/keychain/${encodeURIComponent(bankId)}/twofa`, { code })
   return runError(r)
 }
 

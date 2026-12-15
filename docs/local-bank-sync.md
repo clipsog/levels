@@ -93,6 +93,30 @@ To dump just the balance probe: `node scripts/bank-sync/run.mjs --bank koho --pr
 - When the bank asks for 2FA or the session expired: the sync fails with `NEEDS_SIGNIN` (see `data/bank-sync/last-run.json`) and the app shows a **Sign in to KOHO** button next to Sync. Click it — a visible window opens, you complete the sign-in and 2FA yourself, and the script continues on its own. It waits up to 10 minutes. From the Terminal, the same thing is `node scripts/bank-sync/run.mjs --bank koho --dry-run --headed`.
 - Headless runs (the Sync button and the 6-hour schedule) cannot ask you anything: if the session expired they fail fast with `NEEDS_SIGNIN` instead of waiting.
 
+## Keychain login (frictionless resync)
+
+To avoid typing your password every time the session expires, you can save your bank login credentials in the macOS Keychain:
+
+1. In the **Bank** view, click the **key** icon next to a connected bank.
+2. Enter your username/email and password, click **Save Credentials**.
+3. On the next sync (headed or headless), Levels will autofill the username and password fields on the bank's login page.
+4. If the bank challenges with 2FA, a small prompt appears in the Levels UI — enter the code from your authenticator app or SMS, click **Submit Code**, and the waiting browser receives it automatically.
+
+The credentials are stored in the macOS Keychain under the service name `levels-bank-<bankId>` (e.g., `levels-bank-koho`). They are **never** written to the repo, SQLite database, JSON files, or logs. The Keychain dialog shows the stored username (password is never displayed).
+
+To update or remove credentials, open the Keychain dialog again and click **Update Credentials** or **Remove from Keychain**.
+
+### 2FA prompt during sync
+
+When a sync runs (headed or headless) and the bank presents a 2FA challenge:
+1. The sync pauses and notifies the Levels server.
+2. The UI shows a **Two-factor authentication** dialog for that bank.
+3. Enter the code from your authenticator app or SMS.
+4. Click **Submit Code** — the code is passed to the waiting browser, which continues the sign-in.
+5. The sync completes automatically.
+
+This works for both headed and headless syncs. The 2FA prompt only appears when the bank actually requests it (not on every sync).
+
 ## When a bank site changes
 
 Bank websites change their layout without warning. When a sync starts failing or returns zero accounts/transactions:

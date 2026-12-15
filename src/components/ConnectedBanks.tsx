@@ -1,11 +1,12 @@
-import { useState } from 'react'
-import { Plus, RefreshCw, Unplug } from 'lucide-react'
-import { connectBank, disconnectBank, syncBank, type BankInfo } from '@/banks'
+import { useState, useEffect } from 'react'
+import { Plus, RefreshCw, Unplug, Key, User, Eye, EyeOff, Loader2 } from 'lucide-react'
+import { connectBank, disconnectBank, syncBank, type BankInfo, fetchKeychainStatus, saveKeychainCredentials, deleteKeychainCredentials, type KeychainStatus, submitTwofaCode } from '@/banks'
 import { BankMonogram, BetaBadge, useBanks } from '@/components/BankBits'
 import { Button } from '@/components/obsidian/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/obsidian/card'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/obsidian/dialog'
 import { Spinner } from '@/components/obsidian/spinner'
+import { Input } from '@/components/obsidian/input'
 import { money } from '@/format'
 import { ago, linked, loadLinked } from '@/linked'
 import { rerender } from '@/store'
@@ -17,6 +18,12 @@ export function ConnectedBanks({ onConnect }: { onConnect: () => void }) {
   const [confirming, setConfirming] = useState<BankInfo | null>(null)
   const [removeData, setRemoveData] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [keychainDialog, setKeychainDialog] = useState<{ bank: BankInfo; status: KeychainStatus | null } | null>(null)
+  const [keychainForm, setKeychainForm] = useState({ username: '', password: '', showPassword: false })
+  const [keychainBusy, setKeychainBusy] = useState(false)
+  const [twofaDialog, setTwofaDialog] = useState<{ bank: BankInfo } | null>(null)
+  const [twofaCode, setTwofaCode] = useState('')
+  const [twofaBusy, setTwofaBusy] = useState(false)
   const l = linked()
   const anyRunning = !!banks?.some((b) => b.running)
   const list = (banks ?? []).filter((b) => b.connected || b.needsSignIn || b.running || b.hasProfile)
@@ -27,6 +34,33 @@ export function ConnectedBanks({ onConnect }: { onConnect: () => void }) {
     if (err) setMsg(err)
     await refresh()
   }
+
+  // Poll for 2FA requests
+  useEffect(() => {
+    let interval: ReturnType<typeof setInterval>
+    async function checkTwofa() {
+      if (!banks || twofaDialog) return
+      for (const b of banks) {
+        if (b.running && !twofaDialog) {
+          try {
+            const r = await fetch(`/api/keychain/${encodeURIComponent(b.id)}/twofa`, { headers: { 'x-levels': '1' } })
+            const data = await r.json()
+            if (data.pending === true) {
+              setTwofaDialog({ bank: b })
+              // Start polling for code consumption
+              pollTwofa(b.id)
+              break
+            }
+          } catch {
+            // Ignore errors
+          }
+        }
+      }
+    }
+    checkTwofa()
+    interval = setInterval(checkTwofa, 5000)
+    return () => clearInterval(interval)
+  }, [banks, twofaDialog])
 
   async function onDisconnect() {
     if (!confirming) return
@@ -43,6 +77,81 @@ export function ConnectedBanks({ onConnect }: { onConnect: () => void }) {
       }
     }
     await refresh()
+  }
+
+  async function openKeychainDialog(bank: BankInfo) {
+    setKeychainForm({ username: '', password: '', showPassword: false })
+    setKeychainBusy(true)
+    const status = await fetchKeychainStatus(bank.id)
+    setKeychainBusy(false)
+    if (status) {
+      setKeychainForm({ username: status.username ?? '', password: '', showPassword: false })
+    }
+    setKeychainDialog({ bank, status })
+  }
+
+  async function saveKeychain() {
+    const { bank } = keychainDialog!
+    const { username, password } = keychainForm
+    if (!username || !password) return
+    setKeychainBusy(true)
+    const err = await saveKeychainCredentials(bank.id, username, password)
+    setKeychainBusy(false)
+    if (err) {
+      setMsg(err)
+    } else {
+      setMsg(`Credentials saved for ${bank.name}`)
+      setKeychainDialog(null)
+      await refresh()
+    }
+  }
+
+  async function deleteKeychain() {
+    const { bank } = keychainDialog!
+    setKeychainBusy(true)
+    const err = await deleteKeychainCredentials(bank.id)
+    setKeychainBusy(false)
+    if (err) {
+      setMsg(err)
+    } else {
+      setMsg(`Credentials removed for ${bank.name}`)
+      setKeychainDialog(null)
+      await refresh()
+    }
+  }
+
+  async function submitTwofa() {
+    const { bank } = twofaDialog!
+    if (!twofaCode || !/^\d{4,8}$/.test(twofaCode)) return
+    setTwofaBusy(true)
+    const err = await submitTwofaCode(bank.id, twofaCode)
+    setTwofaBusy(false)
+    if (err) {
+      setMsg(err)
+    } else {
+      setMsg(`2FA code submitted for ${bank.name}`)
+      setTwofaDialog(null)
+      setTwofaCode('')
+      await refresh()
+    }
+  }
+
+  async function pollTwofa(bankId: string) {
+    while (twofaDialog?.bank.id === bankId) {
+      await new Promise((r) => setTimeout(r, 2000))
+      try {
+        const r = await fetch(`/api/keychain/${encodeURIComponent(bankId)}/twofa`, { headers: { 'x-levels': '1' } })
+        const data = await r.json()
+        if (data.pending === false && data.code) {
+          // Code was consumed by runner, close dialog
+          setTwofaDialog(null)
+          setTwofaCode('')
+          break
+        }
+      } catch {
+        // Ignore errors, keep polling
+      }
+    }
   }
 
   return (
@@ -116,6 +225,18 @@ export function ConnectedBanks({ onConnect }: { onConnect: () => void }) {
                           size="icon-sm"
                           variant="ghost"
                           disabled={anyRunning}
+                          aria-label={`Manage Keychain for ${b.name}`}
+                          title="Manage saved login (macOS Keychain)"
+                          onClick={() => openKeychainDialog(b)}
+                          className="text-muted-foreground hover:text-[#4c9bff]"
+                        >
+                          <Key className="size-4" />
+                        </Button>
+                        <Button
+                          type="button"
+                          size="icon-sm"
+                          variant="ghost"
+                          disabled={anyRunning}
                           aria-label={`Disconnect ${b.name}`}
                           title="Disconnect"
                           onClick={() => {
@@ -179,6 +300,159 @@ export function ConnectedBanks({ onConnect }: { onConnect: () => void }) {
             </Button>
           </DialogFooter>
         </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={!!keychainDialog}
+        onOpenChange={(open) => {
+          if (!open && !keychainBusy) setKeychainDialog(null)
+        }}
+      >
+        {keychainDialog && (
+          <DialogContent className="bg-[#16171a] border-white/10 text-foreground max-w-sm">
+            <DialogHeader>
+              <DialogTitle className="flex items-center gap-2">
+                <Key className="size-4 text-[#4c9bff]" />
+                Keychain credentials
+              </DialogTitle>
+              <DialogDescription className="text-muted-foreground">
+                Manage macOS Keychain login for {keychainDialog.bank.name}. Credentials are stored securely in the system keychain (service: <code className="text-xs bg-white/[0.05] px-1 rounded">levels-bank-{keychainDialog.bank.id}</code>), never in Levels files or logs.
+              </DialogDescription>
+            </DialogHeader>
+          <div className="space-y-3">
+            <div>
+              <label className="text-xs text-muted-foreground mb-1 block">Username / Email</label>
+              <Input
+                type="text"
+                value={keychainForm.username}
+                onChange={(e) => setKeychainForm({ ...keychainForm, username: e.target.value })}
+                placeholder="Email or username"
+                disabled={keychainBusy}
+              />
+            </div>
+            <div>
+              <label className="text-xs text-muted-foreground mb-1 block">Password</label>
+              <div className="relative">
+                <Input
+                  type={keychainForm.showPassword ? 'text' : 'password'}
+                  value={keychainForm.password}
+                  onChange={(e) => setKeychainForm({ ...keychainForm, password: e.target.value })}
+                  placeholder={keychainDialog?.status?.exists ? '•••••••• (leave blank to keep current)' : 'Password'}
+                  disabled={keychainBusy}
+                  className="pr-10"
+                />
+                <button
+                  type="button"
+                  onClick={() => setKeychainForm((f) => ({ ...f, showPassword: !f.showPassword }))}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                  aria-label={keychainForm.showPassword ? 'Hide password' : 'Show password'}
+                >
+                  {keychainForm.showPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+                </button>
+              </div>
+            </div>
+            {keychainDialog.status?.exists && (
+              <p className="text-xs text-[#4c9bff] flex items-center gap-1">
+                <User className="size-3" />
+                Current: <code className="bg-white/[0.05] px-1 rounded">{keychainDialog.status.username}</code>
+              </p>
+            )}
+          </div>
+          <DialogFooter className="flex-col gap-2 sm:flex-row">
+            {keychainDialog.status?.exists && (
+              <Button
+                type="button"
+                variant="destructive"
+                disabled={keychainBusy}
+                onClick={deleteKeychain}
+                className="w-full sm:w-auto"
+              >
+                <Loader2 className={`size-4 ${keychainBusy ? 'animate-spin' : 'hidden'}`} />
+                Remove from Keychain
+              </Button>
+            )}
+            <Button
+              type="button"
+              variant="ghost"
+              disabled={keychainBusy}
+              onClick={() => setKeychainDialog(null)}
+              className="w-full sm:w-auto"
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              disabled={keychainBusy || !keychainForm.username || !keychainForm.password}
+              onClick={saveKeychain}
+              className="w-full sm:w-auto"
+            >
+              <Loader2 className={`size-4 ${keychainBusy ? 'animate-spin' : 'hidden'}`} />
+              {keychainDialog.status?.exists ? 'Update' : 'Save'} Credentials
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      )}
+      </Dialog>
+
+      <Dialog
+        open={!!twofaDialog}
+        onOpenChange={(open) => {
+          if (!open && !twofaBusy) {
+            setTwofaDialog(null)
+            setTwofaCode('')
+          }
+        }}
+      >
+        {twofaDialog && (
+          <DialogContent className="bg-[#16171a] border-white/10 text-foreground max-w-sm">
+            <DialogHeader>
+              <DialogTitle className="flex items-center gap-2">
+                <Loader2 className="size-4 text-[#f2b54a] animate-spin" />
+                Two-factor authentication
+              </DialogTitle>
+              <DialogDescription className="text-muted-foreground">
+                {twofaDialog.bank.name} requires a 2FA code to complete the sign-in. Enter the code from your authenticator app or SMS.
+              </DialogDescription>
+            </DialogHeader>
+            <div className="space-y-3">
+              <div>
+                <label className="text-xs text-muted-foreground mb-1 block">2FA Code</label>
+                <Input
+                  type="text"
+                  value={twofaCode}
+                  onChange={(e) => setTwofaCode(e.target.value.replace(/\D/g, '').slice(0, 8))}
+                  placeholder="123456"
+                  disabled={twofaBusy}
+                  autoFocus
+                  maxLength={8}
+                />
+              </div>
+              <p className="text-xs text-muted-foreground">
+                The code will be sent to the waiting browser automatically.
+              </p>
+            </div>
+            <DialogFooter className="flex-col gap-2 sm:flex-row">
+              <Button
+                type="button"
+                variant="ghost"
+                disabled={twofaBusy}
+                onClick={() => setTwofaDialog(null)}
+                className="w-full sm:w-auto"
+              >
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                disabled={twofaBusy || !twofaCode || !/^\d{4,8}$/.test(twofaCode)}
+                onClick={submitTwofa}
+                className="w-full sm:w-auto"
+              >
+                <Loader2 className={`size-4 ${twofaBusy ? 'animate-spin' : 'hidden'}`} />
+                Submit Code
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        )}
       </Dialog>
     </Card>
   )

@@ -44,6 +44,7 @@ import { fileURLToPath } from 'url'
 import { atomicWriteJson, daysAgoISO, readJsonFile, sha256Hex, todayISO } from '../shared.mjs'
 import { makeTransaction, toCents } from '../model.mjs'
 import { categorizeWithLocalRules } from '../../categorization-rules.mjs'
+import { getKeychainCredentials } from '../../keychain.mjs'
 
 export const BANK = 'koho'
 export const LOGIN_URL = 'https://web.koho.ca/transactions'
@@ -417,6 +418,7 @@ export async function isLoggedIn(page, selectors) {
  * If not signed in: headed mode waits up to 10 minutes for the user to sign in by hand
  * (including 2FA) in the visible window; headless mode fails with NEEDS_SIGNIN.
  * This function never types a password or a 2FA code.
+ * If keychain credentials are available, it will autofill username/password.
  */
 export async function ensureLogin(page, selectors, { headed = false, waitMs = 600_000 } = {}) {
   // KOHO's web app redirects client-side after load (to /transactions or to login.koho.ca). Let it settle first.
@@ -428,6 +430,68 @@ export async function ensureLogin(page, selectors, { headed = false, waitMs = 60
   if (!headed) {
     throw new Error('NEEDS_SIGNIN: session expired or not signed in — re-run with --headed and sign in by hand (including 2FA). Levels never stores your password.')
   }
+
+  // Try to autofill from keychain
+  let keychainCreds = null
+  try {
+    keychainCreds = await getKeychainCredentials(BANK)
+  } catch {
+    /* keychain not available or no credentials stored */
+  }
+
+  if (keychainCreds) {
+    console.log('Keychain credentials found for Koho. Attempting autofill…')
+    try {
+      // Wait for login form to be ready
+      await page.waitForSelector('input[type="email"], input[type="text"][name*="user" i], input[id*="user" i]', { timeout: 10_000 }).catch(() => {})
+      await page.waitForSelector('input[type="password"]', { timeout: 10_000 }).catch(() => {})
+
+      // Try common selectors for username field
+      const usernameSelectors = [
+        'input[type="email"]',
+        'input[name*="user" i]',
+        'input[id*="user" i]',
+        'input[name*="email" i]',
+        'input[id*="email" i]',
+        'input[autocomplete="username"]',
+        'input[autocomplete="email"]',
+      ]
+      for (const sel of usernameSelectors) {
+        const count = await page.locator(sel).count()
+        if (count > 0) {
+          await page.locator(sel).first().fill(keychainCreds.username)
+          break
+        }
+      }
+
+      // Fill password
+      const passwordCount = await page.locator('input[type="password"]').count()
+      if (passwordCount > 0) {
+        await page.locator('input[type="password"]').first().fill(keychainCreds.password)
+      }
+
+      // Click submit button
+      const submitSelectors = [
+        'button[type="submit"]',
+        'input[type="submit"]',
+        'button:has-text("Sign in")',
+        'button:has-text("Log in")',
+        'button:has-text("Login")',
+        'button:has-text("Continuer")',
+        'button:has-text("Se connecter")',
+      ]
+      for (const sel of submitSelectors) {
+        const count = await page.locator(sel).count()
+        if (count > 0) {
+          await page.locator(sel).first().click({ timeout: 5_000 }).catch(() => {})
+          break
+        }
+      }
+    } catch (e) {
+      console.log(`Keychain autofill failed: ${e.message}. Falling back to manual sign-in.`)
+    }
+  }
+
   console.log('Not signed in. Sign in in the browser window (including 2FA). Waiting up to 10 minutes…')
   const start = Date.now()
   while (Date.now() - start < waitMs) {

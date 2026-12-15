@@ -297,4 +297,123 @@ test('KOHO re-sync is idempotent and preserves user category overrides by stable
   assert.equal(txOverrides[resynced.id], 'Subscriptions')
 })
 
+test('KOHO duplicate detection: identical transactions on same day collapse into one', () => {
+  const accounts = [normalizeKohoAccount({ id: 'koho:spending', name: 'Koho Spending', balanceText: '$1,234.56' }, 0)]
+  const rawTxs = [
+    { date: 'Dec 5, 2026', description: 'TIM HORTONS #1234', amountText: '-$4.75', pending: false },
+    { date: 'Dec 5, 2026', description: 'TIM HORTONS #1234', amountText: '-$4.75', pending: false },
+    { date: 'Dec 5, 2026', description: 'TIM HORTONS #1234', amountText: '-$4.75', pending: false },
+  ]
+  const txs = rawTxs.map((r) => normalizeKohoTransaction(r, 'koho:spending')).filter(Boolean)
+  assert.equal(txs.length, 3)
+  const { list, removed } = dedupeTransactions(txs)
+  assert.equal(list.length, 1)
+  assert.equal(removed, 2)
+  assert.equal(list[0].name, 'TIM HORTONS #1234')
+})
+
+test('KOHO pending to posted transition: pending transaction replaced by posted version on re-sync', () => {
+  const accounts = [normalizeKohoAccount({ id: 'koho:spending', name: 'Koho Spending', balanceText: '$1,234.56' }, 0)]
+  // First sync: transaction is pending
+  const pendingRaw = { date: 'Dec 5, 2026', description: 'PENDING MERCHANT', amountText: '-$10.00', pending: true }
+  const txPending = normalizeKohoTransaction(pendingRaw, 'koho:spending')
+  assert.ok(txPending)
+  assert.equal(txPending.pending, true)
+  const payloadPending = buildLinkedPayload({
+    accounts,
+    transactions: [txPending],
+    windowFrom: '2026-11-01',
+    windowTo: '2026-12-05',
+    syncedAt: '2026-12-05T12:00:00.000Z',
+  })
+  const first = mergeLinked(null, { ...payloadPending, scope: 'institution' })
+  assert.equal(first.transactions.length, 1)
+  assert.equal(first.transactions[0].pending, true)
+  assert.equal(first.transactions[0].name, 'PENDING MERCHANT')
+
+  // Second sync: same transaction but now posted (no longer pending)
+  const postedRaw = { date: 'Dec 5, 2026', description: 'PENDING MERCHANT', amountText: '-$10.00', pending: false }
+  const txPosted = normalizeKohoTransaction(postedRaw, 'koho:spending')
+  assert.ok(txPosted)
+  assert.equal(txPosted.pending, false)
+  // The ID should be the same (stable dedup)
+  assert.equal(txPosted.id, txPending.id)
+  const payloadPosted = buildLinkedPayload({
+    accounts,
+    transactions: [txPosted],
+    windowFrom: '2026-11-01',
+    windowTo: '2026-12-06',
+    syncedAt: '2026-12-06T12:00:00.000Z',
+  })
+  const second = mergeLinked(first, { ...payloadPosted, scope: 'institution' })
+  // Should still have only 1 transaction (deduped by stable ID)
+  assert.equal(second.transactions.length, 1)
+  // The transaction should now be posted (pending: false)
+  assert.equal(second.transactions[0].pending, false)
+  assert.equal(second.transactions[0].name, 'PENDING MERCHANT')
+  // History should show 0 added (replaced pending with posted)
+  assert.equal(second.history.at(-1).added, 0)
+})
+
+test('KOHO category overrides survive re-sync via stable transaction ID', () => {
+  const accounts = [normalizeKohoAccount({ id: 'koho:spending', name: 'Koho Spending', balanceText: '$1,234.56' }, 0)]
+  const rawTxs = [
+    { date: 'Dec 5, 2026', description: 'MY CUSTOM MERCHANT', amountText: '-$25.00', pending: false },
+    { date: 'Dec 4, 2026', description: 'ANOTHER SHOP', amountText: '-$15.00', pending: false },
+  ]
+  const txs1 = rawTxs.map((r) => normalizeKohoTransaction(r, 'koho:spending')).filter(Boolean)
+  assert.equal(txs1.length, 2)
+
+  // User sets category override on first transaction in their encrypted state
+  const customCategory = 'Custom Category'
+  const txOverrides = { [txs1[0].id]: customCategory }
+
+  const payload1 = buildLinkedPayload({
+    accounts,
+    transactions: txs1,
+    windowFrom: '2026-11-01',
+    windowTo: '2026-12-05',
+    syncedAt: '2026-12-05T12:00:00.000Z',
+  })
+  const first = mergeLinked(null, { ...payload1, scope: 'institution' })
+  assert.equal(first.transactions.length, 2)
+
+  // Re-sync with same transactions from KOHO
+  const txs2 = rawTxs.map((r) => normalizeKohoTransaction(r, 'koho:spending')).filter(Boolean)
+  // Verify IDs are stable
+  assert.equal(txs2[0].id, txs1[0].id)
+  assert.equal(txs2[1].id, txs1[1].id)
+
+  const payload2 = buildLinkedPayload({
+    accounts,
+    transactions: txs2,
+    windowFrom: '2026-11-01',
+    windowTo: '2026-12-06',
+    syncedAt: '2026-12-06T12:00:00.000Z',
+  })
+  const second = mergeLinked(first, { ...payload2, scope: 'institution' })
+  assert.equal(second.transactions.length, 2)
+  assert.equal(second.history.at(-1).added, 0)
+
+  // Verify category override still resolves via stable ID
+  const resyncedTx = second.transactions.find((t) => t.id === txs1[0].id)
+  assert.ok(resyncedTx)
+  assert.equal(txOverrides[resyncedTx.id], customCategory)
+
+  // The other transaction should not have the override
+  const otherTx = second.transactions.find((t) => t.id === txs1[1].id)
+  assert.ok(otherTx)
+  assert.equal(txOverrides[otherTx.id], undefined)
+})
+
+test('KOHO transactions with different accounts but same date/amount/description get different IDs', () => {
+  const spendingTx = normalizeKohoTransaction({ date: 'Dec 5, 2026', description: 'SHARED MERCHANT', amountText: '-$10.00', pending: false }, 'koho:spending')
+  const savingsTx = normalizeKohoTransaction({ date: 'Dec 5, 2026', description: 'SHARED MERCHANT', amountText: '-$10.00', pending: false }, 'koho:savings')
+  assert.ok(spendingTx)
+  assert.ok(savingsTx)
+  assert.notEqual(spendingTx.id, savingsTx.id)
+  assert.equal(spendingTx.accountId, 'koho:spending')
+  assert.equal(savingsTx.accountId, 'koho:savings')
+})
+
 

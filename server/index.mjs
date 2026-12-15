@@ -7,6 +7,7 @@ import { isLoopback, mergeLinked, validateSync } from './linked.mjs'
 import { registerSyncRoutes } from './sync-webhook.mjs'
 import { registerLocalSyncRoutes } from './local-sync.mjs'
 import { registerBankRoutes } from './banks.mjs'
+import { registerKeychainRoutes } from './keychain.mjs'
 import { getSyncMode } from './sync-mode.mjs'
 import { registerFxRoutes } from './fx.mjs'
 import { deleteState, getSharedPool, getStorageMode, loadState, saveState, storageHealth } from './storage.mjs'
@@ -115,6 +116,9 @@ if (process.env.LEVELS_SYNC_ENABLED !== '0') registerSyncRoutes(app)
 
 /** Local bank sync trigger (POST /api/bank-sync/run, GET /api/bank-sync/run). Refuses when the mode is not local. */
 registerLocalSyncRoutes(app, { port: PORT })
+
+/** Keychain management for bank login credentials (GET/POST/DELETE /api/keychain/:bankId). Loopback only. */
+registerKeychainRoutes(app)
 
 /** Connected banks (GET /api/banks) and Disconnect (DELETE /api/banks/:id). Loopback only. */
 registerBankRoutes(app, { loadLinked: async () => (await loadState(LINKED_KEY)) ?? null, saveLinked: (v) => saveState(LINKED_KEY, v) })
