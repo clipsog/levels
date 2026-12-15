@@ -4,6 +4,7 @@ import { mergeLinked, validateSync } from '../server/linked.mjs'
 import {
   buildLinkedPayload,
   dedupeTransactions,
+  DISCOVER_PATHS,
   extractBalance,
   kohoCategory,
   listAccounts,
@@ -539,6 +540,80 @@ test('listAccounts carries Savings transactions only (balance null) when a card 
   ])
   assert.deepEqual(carried, ['koho:savings'])
   assert.equal(carriedAccounts.find((a) => a.id === 'koho:savings').balance, 400)
+})
+
+/* Crypto: /crypto in the auto-discover/probe pages; koho:crypto investment account
+   with an empty balance selector until a probe run fills it in. */
+
+test('DISCOVER_PATHS includes /crypto for auto-discover and the balance probe', () => {
+  assert.ok(DISCOVER_PATHS.includes('/transactions'))
+  assert.ok(DISCOVER_PATHS.includes('/savings'))
+  assert.ok(DISCOVER_PATHS.includes('/transactions/history'))
+  assert.ok(DISCOVER_PATHS.includes('/crypto'))
+})
+
+test('normalizeKohoAccount builds Koho Crypto as an investment account', () => {
+  // Explicit type/class/subtype from the selectors entry wins.
+  const explicit = normalizeKohoAccount({ id: 'koho:crypto', name: 'Koho Crypto', balance: 123.45, type: 'investment', class: 'investment', subtype: 'crypto' }, 0)
+  assert.equal(explicit.id, 'koho:crypto')
+  assert.equal(explicit.class, 'investment')
+  assert.equal(explicit.type, 'investment')
+  assert.equal(explicit.subtype, 'crypto')
+  assert.equal(explicit.balance, 123.45)
+  // Name inference alone (no explicit type) also lands on investment/crypto.
+  const inferred = normalizeKohoAccount({ id: 'koho:crypto', name: 'Koho Crypto', balanceText: '$123.45' }, 1)
+  assert.equal(inferred.class, 'investment')
+  assert.equal(inferred.type, 'investment')
+  assert.equal(inferred.subtype, 'crypto')
+  // Existing depository accounts are unchanged.
+  const spending = normalizeKohoAccount({ id: 'koho:spending', name: 'Koho Spending', balanceText: '$1.00' }, 2)
+  assert.equal(spending.class, 'cash')
+  assert.equal(spending.type, 'depository')
+  assert.equal(spending.subtype, 'checking')
+})
+
+test('withLastKnownBalances carries Koho Crypto forward as an investment account with balance 0 when never read', () => {
+  const txOnly = [{ id: 'koho:crypto', name: 'Koho Crypto', reason: 'no-balance-selector', type: 'investment', class: 'investment', subtype: 'crypto' }]
+  const { accounts, carried, omitted } = withLastKnownBalances([], txOnly, [])
+  assert.equal(accounts.length, 1)
+  const crypto = accounts.find((a) => a.id === 'koho:crypto')
+  assert.equal(crypto.balance, 0)
+  assert.equal(crypto.class, 'investment')
+  assert.equal(crypto.type, 'investment')
+  assert.equal(crypto.subtype, 'crypto')
+  assert.deepEqual(carried, [])
+  assert.deepEqual(omitted, ['koho:crypto'])
+  // Carried from a stored investment balance, the kind is preserved.
+  const again = withLastKnownBalances([], txOnly, [{ id: 'koho:crypto', name: 'Koho Crypto', balance: 42, mask: '', class: 'investment', type: 'investment', subtype: 'crypto' }])
+  assert.equal(again.accounts.find((a) => a.id === 'koho:crypto').balance, 42)
+  assert.equal(again.accounts.find((a) => a.id === 'koho:crypto').class, 'investment')
+  assert.deepEqual(again.carried, ['koho:crypto'])
+  // The crypto account passes the real server validator.
+  const payload = buildLinkedPayload({ accounts, transactions: [], windowFrom: '2026-09-07', windowTo: '2026-12-06', syncedAt: '2026-12-06T12:00:00.000Z' })
+  assert.equal(validateSync(payload), null)
+})
+
+test('listAccounts treats Koho Crypto (empty balance selector) as tx-only, never guessing a selector', async () => {
+  const selectors = {
+    accounts: {
+      pages: [
+        { id: 'koho:crypto', name: 'Koho Crypto', url: 'https://web.koho.ca/crypto', activityUrl: 'https://web.koho.ca/crypto', balance: '', balanceAfter: '', type: 'investment', class: 'investment', subtype: 'crypto' },
+      ],
+    },
+  }
+  const page = {
+    goto: async () => { throw new Error('must not navigate for a no-selector account') },
+    waitForLoadState: async () => {},
+    waitForTimeout: async () => {},
+    evaluate: async () => ({}),
+    locator: () => ({ count: async () => 0 }),
+  }
+  const { accounts, txOnly } = await listAccounts(page, selectors)
+  assert.equal(accounts.length, 0)
+  assert.equal(txOnly.length, 1)
+  assert.equal(txOnly[0].id, 'koho:crypto')
+  assert.equal(txOnly[0].reason, 'no-balance-selector')
+  assert.equal(txOnly[0].type, 'investment')
 })
 
 

@@ -23,6 +23,18 @@
     "id": "koho:savings",
     "name": "Koho Savings",
     "url": "https://web.koho.ca/savings"
+   },
+   {
+    "_comment": "Crypto balance selector not known yet \u2014 fill `balance`/`balanceAfter` in from a probe run (node scripts/bank-sync/run.mjs --bank koho --probe --headed). Do not guess selectors for this page.",
+    "activityUrl": "https://web.koho.ca/crypto",
+    "balance": "",
+    "balanceAfter": "",
+    "class": "investment",
+    "id": "koho:crypto",
+    "name": "Koho Crypto",
+    "subtype": "crypto",
+    "type": "investment",
+    "url": "https://web.koho.ca/crypto"
    }
   ]
  },

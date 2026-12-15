@@ -11,6 +11,11 @@
  * - Dates have no year ("Nov 30") — the year is inferred (current year, minus one if future).
  * - The third segment of the middle line is KOHO's own category (Retail, Bills and Services,
  *   Interest, Other, Entertainment) and is mapped to Plaid primaries.
+ * - Crypto: /crypto is part of the auto-discover/probe pages, and the account
+ *   `koho:crypto` (type investment, name "Koho Crypto") is configured with an
+ *   empty balance selector for now — no selectors are guessed for that page; the
+ *   balance is filled in from a probe run. Until then it syncs tx-only and is
+ *   carried in the payload by withLastKnownBalances.
  * - Second discover run (2026-12-06, auto, 3 pages): the Spending balance lives in
  *   the "Spendable balance" card (div.rounded-12.bg-surface-default); the amount is
  *   read from the card text, anchored to the label, so a hidden balance is skipped
@@ -321,14 +326,21 @@ export function normalizeKohoAccount(raw, index = 0, usedIds = new Set()) {
     id = `${base}-${n++}`
   }
   usedIds.add(id)
-  const subtype = /sav/i.test(name) ? 'savings' : 'checking'
+  // Account kind: an explicit type/class in the raw entry (from the selectors
+  // file) wins; otherwise infer from the name. Crypto is an investment account;
+  // Savings a depository savings subtype; everything else checking.
+  const isCrypto = typeof raw.type === 'string' && /investment/i.test(raw.type)
+  const isInvestment = isCrypto || (raw.type === undefined && raw.class === undefined && /crypto/i.test(name))
+  const cls = isInvestment ? 'investment' : String(raw.class ?? 'cash')
+  const type = raw.type ? String(raw.type) : isInvestment ? 'investment' : 'depository'
+  const subtype = raw.subtype ? String(raw.subtype) : isInvestment ? 'crypto' : /sav/i.test(name) ? 'savings' : 'checking'
   return {
     id,
     institution: 'Koho',
     institutionId: 'koho',
     name,
-    class: 'cash',
-    type: 'depository',
+    class: cls,
+    type,
     subtype,
     mask: String(raw.mask ?? '').replace(/\D/g, '').slice(-4),
     currency: 'CAD',
@@ -663,7 +675,7 @@ export async function listAccounts(page, selectors) {
         skipped++
         continue
       }
-      txOnly.push({ id: entry.id, name: entry.name, url: entry.url, activityUrl: entry.activityUrl, reason: 'no-balance-selector' })
+      txOnly.push({ id: entry.id, name: entry.name, url: entry.url, activityUrl: entry.activityUrl, reason: 'no-balance-selector', type: entry.type, class: entry.class, subtype: entry.subtype })
       continue
     }
     const { balance, revealed } = await readKohoBalance(page, entry)
@@ -673,10 +685,10 @@ export async function listAccounts(page, selectors) {
         skipped++
         continue
       }
-      txOnly.push({ id: entry.id, name: entry.name, url: entry.url, activityUrl: entry.activityUrl, reason: 'balance-unreadable' })
+      txOnly.push({ id: entry.id, name: entry.name, url: entry.url, activityUrl: entry.activityUrl, reason: 'balance-unreadable', type: entry.type, class: entry.class, subtype: entry.subtype })
       continue
     }
-    const normalized = normalizeKohoAccount({ id: entry.id, name: entry.name, balance, mask: '' }, i, usedIds)
+    const normalized = normalizeKohoAccount({ id: entry.id, name: entry.name, balance, mask: '', type: entry.type, class: entry.class, subtype: entry.subtype }, i, usedIds)
     if (!normalized) {
       skipped++
       continue
@@ -703,8 +715,11 @@ export function withLastKnownBalances(accounts, txOnly, storedAccounts = []) {
   const usedIds = new Set(accounts.map((a) => a.id))
   for (const t of txOnly ?? []) {
     const prev = storedById.get(t.id)
+    // Preserve a prior account's kind (e.g. Crypto investment) when carrying it
+    // forward; a stored class/type/subtype wins over name inference.
+    const kind = prev && (prev.type || prev.class || prev.subtype) ? { type: prev.type, class: prev.class, subtype: prev.subtype } : { type: t.type, class: t.class, subtype: t.subtype }
     if (prev && typeof prev.balance === 'number') {
-      const normalized = normalizeKohoAccount({ id: t.id, name: t.name, balance: prev.balance, mask: prev.mask ?? '' }, out.length, usedIds)
+      const normalized = normalizeKohoAccount({ id: t.id, name: t.name, balance: prev.balance, mask: prev.mask ?? '', ...kind }, out.length, usedIds)
       if (normalized) {
         out.push(normalized)
         carried.push(t.id)
@@ -713,7 +728,7 @@ export function withLastKnownBalances(accounts, txOnly, storedAccounts = []) {
     }
     // No stored balance: include the account with balance 0 so it appears in the UI.
     // Its transactions still sync; the balance will update on a future sync when readable.
-    const normalized = normalizeKohoAccount({ id: t.id, name: t.name, balance: 0, mask: '' }, out.length, usedIds)
+    const normalized = normalizeKohoAccount({ id: t.id, name: t.name, balance: 0, mask: '', ...kind }, out.length, usedIds)
     if (normalized) {
       out.push(normalized)
     }
@@ -894,9 +909,11 @@ async function dumpPageStructure(page) {
  *
  * Pages worth capturing: /transactions (Spending balance + activity rows),
  * /savings (Savings balance + activity), /transactions/history (the full activity
- * list the sync reads — the /transactions page only shows the latest activity).
+ * list the sync reads — the /transactions page only shows the latest activity),
+ * /crypto (the Koho Crypto account — balance selector still to be pinned down by
+ * the probe; nothing is guessed for it yet).
  */
-export const DISCOVER_PATHS = ['/transactions', '/savings', '/transactions/history']
+export const DISCOVER_PATHS = ['/transactions', '/savings', '/transactions/history', '/crypto']
 
 /**
  * Print the balance probe for captured pages: for every element whose text is
@@ -1014,7 +1031,7 @@ export async function discoverKoho(page) {
   const rl = createInterface({ input: process.stdin, output: process.stdout })
   const ask = (q) => new Promise((resolve) => rl.question(q, resolve))
   const pages = []
-  console.log('Discover mode. Sign in to KOHO in the browser window (including 2FA). Then, for each page below, navigate to it in the window and press Enter here to capture it: 1) /transactions  2) /savings  3) /transactions/history. Type "done" + Enter to finish.')
+  console.log('Discover mode. Sign in to KOHO in the browser window (including 2FA). Then, for each page below, navigate to it in the window and press Enter here to capture it: 1) /transactions  2) /savings  3) /transactions/history  4) /crypto. Type "done" + Enter to finish.')
   for (;;) {
     const answer = String(await ask('Press Enter to capture the current page, or type "done" + Enter to finish: ')).trim().toLowerCase()
     if (answer === 'done' || answer === 'quit' || answer === 'exit') break
