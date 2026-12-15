@@ -95,23 +95,25 @@ export function getKeychainCredentials(bankId) {
 function getKeychainAccount(bankId) {
   return new Promise((resolve, reject) => {
     const service = `levels-bank-${bankId}`
+    // Without -g, attributes print on stdout and the password is not printed.
     const args = [
       'find-generic-password',
       '-s', service,
-      '-g', // Output all attributes including account
     ]
     const child = spawnFn('security', args)
+    let stdout = ''
     let stderr = ''
+    child.stdout.on('data', (data) => { stdout += data.toString() })
     child.stderr.on('data', (data) => { stderr += data.toString() })
     child.on('close', (code) => {
       if (code === 0) {
-        // Parse output for "acct" attribute
-        const match = stderr.match(/acct="([^"]+)"/)
-        resolve(match ? match[1] : null)
+        // Real format: "acct"<blob>="user@example.com"
+        const match = stdout.match(/"acct"<blob>="([^"]*)"/)
+        resolve(match && match[1] ? match[1] : null)
       } else if (code === 44) {
         resolve(null)
       } else {
-        reject(new Error(`security find-generic-password -g failed (code ${code}): ${stderr.trim()}`))
+        reject(new Error(`security find-generic-password failed (code ${code}): ${stderr.trim()}`))
       }
     })
   })

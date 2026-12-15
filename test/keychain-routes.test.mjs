@@ -65,7 +65,7 @@ test('GET /api/keychain/:bankId returns exists=false when no credentials', async
 test('GET /api/keychain/:bankId returns exists=true and username when credentials exist', async () => {
   const mockSpawn = createMockSpawn(new Map([
     ['find-generic-password -s levels-bank-koho -w', { code: 0, stdout: 'secret123\n', stderr: '' }],
-    ['find-generic-password -s levels-bank-koho -g', { code: 0, stdout: '', stderr: 'acct="user@example.com"\n' }],
+    ['find-generic-password -s levels-bank-koho', { code: 0, stdout: '    "acct"<blob>="user@example.com"\n    "svce"<blob>="levels-bank-koho"\n', stderr: '' }],
   ]))
   __setSpawnFn(mockSpawn)
   const app = await makeApp()

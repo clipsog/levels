@@ -41,7 +41,7 @@ test('setKeychainCredentials uses security -i and feeds the password via stdin, 
 test('getKeychainCredentials returns credentials when found', async () => {
   const mockSpawn = createMockSpawn(new Map([
     ['find-generic-password -s levels-bank-koho -w', { code: 0, stdout: 'secret123\n', stderr: '' }],
-    ['find-generic-password -s levels-bank-koho -g', { code: 0, stdout: '', stderr: 'acct="user@example.com"\n' }],
+    ['find-generic-password -s levels-bank-koho', { code: 0, stdout: '    "acct"<blob>="user@example.com"\n    "svce"<blob>="levels-bank-koho"\n', stderr: '' }],
   ]))
   __setSpawnFn(mockSpawn)
   const creds = await getKeychainCredentials('koho')
@@ -80,7 +80,7 @@ test('deleteKeychainCredentials succeeds even if item not found (code 44)', asyn
 test('hasKeychainCredentials returns true when credentials exist', async () => {
   const mockSpawn = createMockSpawn(new Map([
     ['find-generic-password -s levels-bank-koho -w', { code: 0, stdout: 'secret123\n', stderr: '' }],
-    ['find-generic-password -s levels-bank-koho -g', { code: 0, stdout: '', stderr: 'acct="user@example.com"\n' }],
+    ['find-generic-password -s levels-bank-koho', { code: 0, stdout: '    "acct"<blob>="user@example.com"\n    "svce"<blob>="levels-bank-koho"\n', stderr: '' }],
   ]))
   __setSpawnFn(mockSpawn)
   const exists = await hasKeychainCredentials('koho')

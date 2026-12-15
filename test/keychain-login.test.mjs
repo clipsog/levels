@@ -10,7 +10,7 @@ function mockKeychain(password = 'test-password') {
   __setSpawnFn((cmd, args) => {
     const key = args.join(' ')
     const response = key.startsWith('find-generic-password')
-      ? (key.includes('-w') ? { code: 0, stdout: `${password}\n`, stderr: '' } : { code: 0, stdout: '', stderr: 'acct="fixture-user@example.com"\n' })
+      ? (key.includes('-w') ? { code: 0, stdout: `${password}\n`, stderr: '' } : { code: 0, stdout: '    "acct"<blob>="fixture-user@example.com"\n', stderr: '' })
       : { code: 1, stdout: '', stderr: 'unexpected keychain call' }
     return {
       stdin: { write: () => {}, end: () => {}, on: () => {} },
