@@ -553,7 +553,7 @@ export async function listAccounts(page, selectors) {
  * are REPLACED by the payload (server/linked.mjs mergeLinked), so omitting a
  * txOnly account would delete its card from the UI — the last known balance is
  * carried forward instead, and the run log says so. A txOnly account with no
- * previous balance is omitted from accounts[] (its transactions still sync).
+ * previous balance is included with balance 0 so it still appears in the UI.
  * Pure function, tested.
  */
 export function withLastKnownBalances(accounts, txOnly, storedAccounts = []) {
@@ -571,6 +571,12 @@ export function withLastKnownBalances(accounts, txOnly, storedAccounts = []) {
         carried.push(t.id)
         continue
       }
+    }
+    // No stored balance: include the account with balance 0 so it appears in the UI.
+    // Its transactions still sync; the balance will update on a future sync when readable.
+    const normalized = normalizeKohoAccount({ id: t.id, name: t.name, balance: 0, mask: '' }, out.length, usedIds)
+    if (normalized) {
+      out.push(normalized)
     }
     omitted.push(t.id)
   }

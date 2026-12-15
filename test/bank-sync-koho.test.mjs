@@ -193,15 +193,50 @@ test('withLastKnownBalances carries a txOnly account forward and omits one with 
     { id: 'koho:spending', name: 'Koho Spending', balance: 90 },
   ]
   const { accounts, carried, omitted } = withLastKnownBalances(fresh, txOnly, stored)
-  assert.equal(accounts.length, 2)
+  // Now all txOnly accounts are included: savings (carried from stored), cover (added with balance 0)
+  assert.equal(accounts.length, 3)
   assert.equal(accounts.find((a) => a.id === 'koho:savings').balance, 250.5)
   assert.equal(accounts.find((a) => a.id === 'koho:savings').mask, '9876')
+  assert.equal(accounts.find((a) => a.id === 'koho:cover').balance, 0)
   assert.deepEqual(carried, ['koho:savings'])
+  // omitted now tracks accounts included with balance 0 (no stored balance)
   assert.deepEqual(omitted, ['koho:cover'])
   // A stored balance that is not a number is not carried.
-  const { omitted: omitted2 } = withLastKnownBalances([], [{ id: 'koho:savings', name: 'Koho Savings' }], [{ id: 'koho:savings', balance: 'n/a' }])
+  const { omitted: omitted2, accounts: accounts2 } = withLastKnownBalances([], [{ id: 'koho:savings', name: 'Koho Savings' }], [{ id: 'koho:savings', balance: 'n/a' }])
   assert.deepEqual(omitted2, ['koho:savings'])
+  assert.equal(accounts2.length, 1)
+  assert.equal(accounts2[0].balance, 0)
   // The carried accounts still pass the real server validator.
+  const payload = buildLinkedPayload({ accounts, transactions: [], windowFrom: '2026-09-07', windowTo: '2026-12-06', syncedAt: '2026-12-06T12:00:00.000Z' })
+  assert.equal(validateSync(payload), null)
+})
+
+test('withLastKnownBalances includes txOnly accounts even without stored balance (fix for missing accounts)', () => {
+  // Simulates the Savings account which has no balance selector in koho-selectors.json
+  const fresh = [normalizeKohoAccount({ id: 'koho:spending', name: 'Koho Spending', balance: 100 }, 0)]
+  const txOnly = [
+    { id: 'koho:savings', name: 'Koho Savings', reason: 'no-balance-selector' },
+    { id: 'koho:cover', name: 'Koho Cover', reason: 'balance-unreadable' },
+  ]
+  const stored = [
+    { id: 'koho:spending', name: 'Koho Spending', balance: 90 },
+  ]
+  const { accounts, carried, omitted } = withLastKnownBalances(fresh, txOnly, stored)
+  // Both txOnly accounts should now be included in the payload accounts
+  assert.equal(accounts.length, 3)
+  const spending = accounts.find((a) => a.id === 'koho:spending')
+  const savings = accounts.find((a) => a.id === 'koho:savings')
+  const cover = accounts.find((a) => a.id === 'koho:cover')
+  assert.ok(spending)
+  assert.ok(savings)
+  assert.ok(cover)
+  // Savings and Cover should have balance 0 (unknown) since no stored balance
+  assert.equal(savings.balance, 0)
+  assert.equal(cover.balance, 0)
+  assert.deepEqual(carried, [])
+  // omitted now tracks accounts included with balance 0 (no stored balance)
+  assert.deepEqual(omitted, ['koho:savings', 'koho:cover'])
+  // All accounts should pass the server validator
   const payload = buildLinkedPayload({ accounts, transactions: [], windowFrom: '2026-09-07', windowTo: '2026-12-06', syncedAt: '2026-12-06T12:00:00.000Z' })
   assert.equal(validateSync(payload), null)
 })
