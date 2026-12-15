@@ -35,6 +35,8 @@ Branch: `multi-bank`.
 - [x] Added SECURITY.md with data policy, backup/restore details, known limitations
 - [x] Verified .gitignore covers all local data; no secrets in tracked files
 - [x] Added Keychain login for resync: macOS Keychain via `security` CLI, autofill username/password, 2FA prompt in UI
+- [x] Hardened Keychain writes: `security -i` prompt mode with `-w` last, password fed only via stdin (never argv)
+- [x] Finished resync flow: shared Keychain/2FA helper used by the Koho and generic providers; 2FA prompt watcher fixed
 - [x] Added Koho fixture tests: duplicates, pending-to-posted transitions, category overrides surviving re-sync
 
 ## Next steps (Month 1)
@@ -49,3 +51,4 @@ Branch: `multi-bank`.
 - Backups live in `~/levels-backups/`. A pre-migration copy is in `~/levels-backups/pre-sqlite-2026-12-14_175930/`. Restore safety copies go to `~/levels-backups/pre-restore/`.
 - Never touch or commit `data/` (real data, bank browser profile, app icons).
 - `npm run db:restore` implemented with validation, safety copy, and full test coverage.
+- Keychain login is opt-in per bank (Bank view → key icon). Saved passwords live only in the macOS Keychain (`levels-bank-<bankId>`), written via `security -i` with the password on stdin — never argv, repo files, SQLite, or logs. In-flight 2FA codes briefly sit in a `0600` file under `data/bank-sync/twofa/` until consumed/cleared; never commit `data/`.

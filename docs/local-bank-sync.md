@@ -43,7 +43,7 @@ After login KOHO lands on `/transactions` (the Spending account). Nav: Spending 
 
 ## Hands-off sync (no prompts)
 
-The real sync is headless and reads nothing from stdin: pressing Sync (or the 6-hour schedule) runs it in the background — no window opens, nothing asks you anything. If the saved bank session expired, the run fails fast with `NEEDS_SIGNIN` instead of waiting, and the app shows a **Sign in to KOHO** button next to Sync: one click opens a KOHO window where you sign in once (including 2FA), then the sync runs. Signing in is the only step that ever needs you.
+The scheduled sync is headless and does not read from the terminal: pressing Sync (or the 6-hour schedule) runs it in the background — no window opens. If the saved bank session expired, the provider first tries the optional macOS Keychain login (see below), including a Levels UI prompt if the bank shows a 2FA challenge. If that does not complete sign-in, the run fails fast with `NEEDS_SIGNIN`, and the app shows a **Sign in to KOHO** button next to Sync: one click opens a KOHO window where you can finish signing in manually, then the sync runs.
 
 ## Session lifetime (the hard limit)
 
@@ -81,7 +81,7 @@ To dump just the balance probe: `node scripts/bank-sync/run.mjs --bank koho --pr
 ## First login
 
 1. Run the discover step: `node scripts/bank-sync/run.mjs --bank koho --discover --auto --headed`
-2. A Chromium window opens at KOHO's web app. **Sign in by hand** (including 2FA). Levels never types your password and never stores it. The script then visits `/transactions`, `/savings` and `/transactions/history` itself and saves the structure to `data/bank-sync/discover-koho.json` (page structure only — amounts and digit runs redacted; the money list and balance probe show which element holds each balance, without its value).
+2. A Chromium window opens at KOHO's web app. **Sign in by hand** (including 2FA), unless you have optionally saved a Keychain login for the bank, in which case Levels autofills it and asks for any 2FA code in its own UI. The script then visits `/transactions`, `/savings` and `/transactions/history` itself and saves the structure to `data/bank-sync/discover-koho.json` (page structure only — amounts and digit runs redacted; the money list and balance probe show which element holds each balance, without its value).
 3. Fill in each page's `balance` (and `balanceAfter`) in `data/bank-sync/koho-selectors.json` from the balance probe on that page's capture.
 4. Dry-run: `node scripts/bank-sync/run.mjs --bank koho --dry-run` — prints counts only, writes nothing. It is headless and uses the saved session.
 5. Real run: `node scripts/bank-sync/run.mjs --bank koho` — backs up the current linked data to `~/levels-backups/linked-<timestamp>.json` first, then imports.
@@ -90,8 +90,8 @@ To dump just the balance probe: `node scripts/bank-sync/run.mjs --bank koho --pr
 ## 2FA and expired sessions
 
 - The saved browser session is reused, but KOHO's web session is short-lived (about 12 minutes observed) — expect to sign in again most times you sync, not once and done. See "Session lifetime" above for what is realistic and how to check for a "remember me" option.
-- When the bank asks for 2FA or the session expired: the sync fails with `NEEDS_SIGNIN` (see `data/bank-sync/last-run.json`) and the app shows a **Sign in to KOHO** button next to Sync. Click it — a visible window opens, you complete the sign-in and 2FA yourself, and the script continues on its own. It waits up to 10 minutes. From the Terminal, the same thing is `node scripts/bank-sync/run.mjs --bank koho --dry-run --headed`.
-- Headless runs (the Sync button and the 6-hour schedule) cannot ask you anything: if the session expired they fail fast with `NEEDS_SIGNIN` instead of waiting.
+- When the bank asks for 2FA or the session expired: the provider tries the optional Keychain login first. If a 2FA challenge appears, a prompt opens in Levels; enter the code there and the waiting browser receives it. If sign-in still does not complete, the run fails with `NEEDS_SIGNIN` (see `data/bank-sync/last-run.json`) and the app shows a **Sign in to KOHO** button next to Sync. Click it — a visible window opens, you complete the sign-in and 2FA yourself, and the script continues on its own. It waits up to 10 minutes. From the Terminal, the same thing is `node scripts/bank-sync/run.mjs --bank koho --dry-run --headed`.
+- Headless runs (the Sync button and the 6-hour schedule) can use a saved Keychain login and the Levels 2FA prompt. Without saved credentials, an expired session fails fast with `NEEDS_SIGNIN` instead of waiting.
 
 ## Keychain login (frictionless resync)
 
@@ -102,20 +102,20 @@ To avoid typing your password every time the session expires, you can save your 
 3. On the next sync (headed or headless), Levels will autofill the username and password fields on the bank's login page.
 4. If the bank challenges with 2FA, a small prompt appears in the Levels UI — enter the code from your authenticator app or SMS, click **Submit Code**, and the waiting browser receives it automatically.
 
-The credentials are stored in the macOS Keychain under the service name `levels-bank-<bankId>` (e.g., `levels-bank-koho`). They are **never** written to the repo, SQLite database, JSON files, or logs. The Keychain dialog shows the stored username (password is never displayed).
+The credentials are stored in the macOS Keychain under the service name `levels-bank-<bankId>` (e.g., `levels-bank-koho`). Writes use `security -i` with `-w` last: the password is fed on stdin (twice, for the prompt's retype) so it never appears in the process argument list. Credentials are **never** written to the repo, SQLite database, bank-sync JSON files, or logs. The Keychain dialog shows the stored username (password is never displayed).
 
 To update or remove credentials, open the Keychain dialog again and click **Update Credentials** or **Remove from Keychain**.
 
 ### 2FA prompt during sync
 
-When a sync runs (headed or headless) and the bank presents a 2FA challenge:
-1. The sync pauses and notifies the Levels server.
-2. The UI shows a **Two-factor authentication** dialog for that bank.
-3. Enter the code from your authenticator app or SMS.
-4. Click **Submit Code** — the code is passed to the waiting browser, which continues the sign-in.
-5. The sync completes automatically.
+When a sync runs (headed or headless) and the bank presents a detectable 2FA challenge:
+1. The provider asks the local Levels server for a code (`POST /api/keychain/<bankId>/twofa`).
+2. The UI shows a **Two-factor authentication** dialog for that bank while the sync is running.
+3. Enter the code from your authenticator app or SMS and click **Submit Code**.
+4. The server hands the code to the waiting provider, which types it into the challenge field and continues the sign-in.
+5. The one-shot request is consumed/deleted after use (or cleared on timeout).
 
-This works for both headed and headless syncs. The 2FA prompt only appears when the bank actually requests it (not on every sync).
+This works for both headed and headless syncs when the challenge is detected. If it is not detected — or the code is not submitted in time — the provider falls back to the manual headed sign-in flow. The in-flight 2FA code briefly exists in a `0600` file under `data/bank-sync/twofa/` while the browser waits; it is deleted as soon as it is consumed. Never commit `data/`.
 
 ## When a bank site changes
 
@@ -166,6 +166,10 @@ npm run db:restore --file ~/levels-backups/levels-encrypted-backup-<timestamp>.j
 
 - `scripts/bank-sync/run.mjs` — the runner (CLI + the thing the server spawns).
 - `scripts/bank-sync/providers/koho.mjs` — the KOHO adapter (normalize, dedupe, scrape, discover).
+- `scripts/bank-sync/providers/generic.mjs` — auto-connect provider for other banks.
+- `scripts/bank-sync/keychain-login.mjs` — shared Keychain autofill + 2FA challenge handling for providers.
+- `scripts/keychain.mjs` — macOS Keychain access via the `security` CLI (`security -i`, password on stdin).
+- `server/keychain.mjs` — loopback Keychain credential routes + 2FA request/submission routes.
 - `scripts/bank-sync/shared.mjs` — hashing, dates, atomic JSON writes.
 - `scripts/bank-sync/koho-selectors.example.json` — selector template (real selectors live in git-ignored `data/bank-sync/koho-selectors.json`).
 - `server/local-sync.mjs` — POST /api/bank-sync/run + GET /api/bank-sync/run (loopback only).

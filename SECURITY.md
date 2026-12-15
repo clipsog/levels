@@ -27,9 +27,9 @@ Levels is a **local-first** personal finance app. All your financial data stays 
 
 ## Bank Sync Security
 
-- **No credentials stored**: The app never types, stores, or logs your bank passwords or 2FA codes.
-- **Optional Keychain storage**: You may choose to save your bank login (username/password) in the macOS Keychain (service `levels-bank-<bankId>`). This is **never** written to the repo, SQLite database, JSON files, or logs. The Keychain is managed by macOS.
-- **2FA prompt in UI**: When a bank challenges with 2FA during sync, a prompt appears in the Levels UI. You enter the code, which is passed to the waiting browser via a local file. The code is never logged.
+- **No credentials stored by default**: Levels does not store bank passwords or 2FA codes in its own database or files, and never logs them.
+- **Optional Keychain storage**: You may choose to save your bank login (username/password) in the macOS Keychain (service `levels-bank-<bankId>`). Writes use `security -i` with `-w` last and feed the password only via stdin, so it is not exposed in the process argument list. This is **never** written to the repo, SQLite database, bank-sync JSON files, or logs. The Keychain is managed by macOS.
+- **2FA prompt in UI**: When a provider detects a 2FA challenge during sync, it requests a code from the local server; a prompt appears in the Levels UI, and the submitted code is handed to the waiting browser process. The in-flight code briefly exists in a `0600` file under `data/bank-sync/twofa/` and is deleted once consumed (or cleared on timeout). Codes are never logged. Detection is best-effort: if no challenge is detected, the manual headed sign-in flow is used instead.
 - **Dedicated browser profile**: Each bank gets its own Playwright Chromium profile (`data/bank-browser/<id>/`) — session cookies are isolated from your main browser.
 - **Read-only navigation**: The sync never clicks anything that could move money or change settings.
 - **Network isolation**: During sync, the only network traffic is to the bank's website and `127.0.0.1` (local Levels server).
@@ -43,7 +43,9 @@ Levels is a **local-first** personal finance app. All your financial data stays 
 
 3. **Browser profile cookies** — The dedicated Chromium profile stores session cookies for each bank. These are not encrypted separately (Chromium handles this).
 
-4. **Keychain credentials** — If you choose to store bank login credentials in the macOS Keychain, they are protected by the macOS Keychain security model. The `security` CLI is used to add/find/delete generic passwords. Credentials are never written to Levels files or logs.
+4. **Keychain credentials** — If you choose to store bank login credentials in the macOS Keychain, they are protected by the macOS Keychain security model. The `security` CLI is used to add/find/delete generic passwords; writes use `security -i` prompt mode with the password fed only via stdin (never argv). Credentials are never written to Levels files or logs.
+
+5. **In-flight 2FA codes** — A submitted 2FA code briefly exists in a `0600` file under `data/bank-sync/twofa/` while the waiting browser process polls for it. It is deleted once consumed or on timeout, and never logged — but anyone who can read that file during the wait can see the code. `data/` must never be committed (it is gitignored).
 
 ## Reporting Security Issues
 
