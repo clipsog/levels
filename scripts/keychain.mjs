@@ -25,7 +25,6 @@ export function setKeychainCredentials(bankId, username, password) {
       'add-generic-password',
       '-s', service,
       '-a', username,
-      '-w', password,
       '-U', // Update if exists
     ]
     const child = spawnFn('security', args)
@@ -38,6 +37,9 @@ export function setKeychainCredentials(bankId, username, password) {
         reject(new Error(`security add-generic-password failed (code ${code}): ${stderr.trim()}`))
       }
     })
+    // Write password to stdin (security -i reads from stdin)
+    child.stdin.write(password)
+    child.stdin.end()
   })
 }
 

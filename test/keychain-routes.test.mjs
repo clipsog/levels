@@ -77,7 +77,7 @@ test('GET /api/keychain/:bankId returns exists=true and username when credential
 
 test('POST /api/keychain/:bankId saves credentials', async () => {
   const mockSpawn = createMockSpawn(new Map([
-    ['add-generic-password -s levels-bank-koho -a user@example.com -w newpass -U', { code: 0, stdout: '', stderr: '' }],
+    ['add-generic-password -s levels-bank-koho -a user@example.com -U', { code: 0, stdout: '', stderr: '' }],
   ]))
   __setSpawnFn(mockSpawn)
   const app = await makeApp()

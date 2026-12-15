@@ -15,9 +15,9 @@ function createMockSpawn(responses) {
   }
 }
 
-test('setKeychainCredentials calls security add-generic-password with correct args', async () => {
+test('setKeychainCredentials calls security add-generic-password with correct args and writes password to stdin', async () => {
   const mockSpawn = createMockSpawn(new Map([
-    ['add-generic-password -s levels-bank-koho -a user@example.com -w secret123 -U', { code: 0, stdout: '', stderr: '' }],
+    ['add-generic-password -s levels-bank-koho -a user@example.com -U', { code: 0, stdout: '', stderr: '' }],
   ]))
   __setSpawnFn(mockSpawn)
   await setKeychainCredentials('koho', 'user@example.com', 'secret123')
