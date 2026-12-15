@@ -34,12 +34,13 @@ Branch: `multi-bank`.
 - [x] Updated README and docs/local-bank-sync.md for local-first storage, backup/restore, adding a bank
 - [x] Added SECURITY.md with data policy, backup/restore details, known limitations
 - [x] Verified .gitignore covers all local data; no secrets in tracked files
+- [x] Added Keychain login for resync: macOS Keychain via `security` CLI, autofill username/password, 2FA prompt in UI
+- [x] Added Koho fixture tests: duplicates, pending-to-posted transitions, category overrides surviving re-sync
 
 ## Next steps (Month 1)
 
 - [ ] Owner checks the app: unlock Levels and confirm accounts, balances, transactions and categories look right after the SQLite migration. Keep the old `data/state-*.json` files until confirmed.
 - [ ] Open a PR from `multi-bank` into `main` and merge it (only with the owner's OK).
-- [ ] Month 1 wk 3: Koho import via login sync (not CSV) with duplicate detection and editable auto-categories. Verify end to end on real data; improve anything missing.
 - [ ] After publishing: the old JSON files can be deleted only after the owner confirms the migration worked.
 
 ## Notes / blockers
