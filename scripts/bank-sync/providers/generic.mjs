@@ -3,7 +3,8 @@
  *
  * Works for any bank without bank-specific code:
  * 1. The bank's real login page opens in a visible window. The user signs in by
- *    hand, including 2FA. Levels never types, stores or logs a password or a code.
+ *    hand, including 2FA — unless a login was saved in the macOS Keychain, in
+ *    which case Levels autofills it and asks for any 2FA code in its own UI.
  * 2. Once signed in (a sign-out control is visible and no password field is), the
  *    window is minimized and Levels learns the bank's pages by itself: the accounts
  *    list (repeated rows/cards with a name and a balance), then, by opening the
@@ -29,6 +30,7 @@ import { report } from '../progress.mjs'
 import { restoreWindow, scrollToLoad, settle } from '../browser.mjs'
 import { pageSignals, pageSnapshot } from '../generic/snapshot.mjs'
 import { isSafeAccountLink, learnAccounts, learnTransactions, readAccountItem, readTxItem, signedCents, toLinkedAccount } from '../generic/learn.mjs'
+import { tryKeychainSignIn } from '../keychain-login.mjs'
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
 export const LEARNED_VERSION = 1
@@ -122,12 +124,25 @@ export function makeGenericProvider(meta, { root = ROOT, waits = {} } = {}) {
       if (await isLoggedIn(page)) return true
       await page.waitForTimeout(1_000)
     }
-    if (!headed) throw new NeedsSignIn(`${meta.name} session expired or not signed in — sign in again from Levels (Bank view), including 2FA. Levels never stores your password.`)
+
+    // Frictionless resync: autofill from the macOS Keychain (headed or
+    // headless), then resolve a 2FA challenge via the Levels UI if one appears.
+    const keychain = await tryKeychainSignIn(page, meta.id).catch(() => ({ filled: false, twofa: false }))
+    if (keychain.filled || keychain.twofa) await page.waitForTimeout(2_000).catch(() => {})
+    if (await isLoggedIn(page)) return true
+
+    if (!headed) throw new NeedsSignIn(`${meta.name} session expired or not signed in — sign in again from Levels (Bank view), including 2FA, or save the login in the macOS Keychain.`)
     report('signing-in', `Sign in to ${meta.name} in the window that opened (including 2FA). Waiting up to 10 minutes…`)
     const start = Date.now()
+    let triedTwofa = keychain.twofa
     while (Date.now() - start < waitMs) {
       await page.waitForTimeout(3_000)
       if (await isLoggedIn(page)) return true
+      // A 2FA challenge can appear after the manual username/password step.
+      if (!triedTwofa) {
+        triedTwofa = await tryKeychainSignIn(page, meta.id, { timeoutMs: 120_000 }).then((r) => r.twofa).catch(() => false)
+        if (triedTwofa) await page.waitForTimeout(2_000).catch(() => {})
+      }
     }
     throw new NeedsSignIn(`still not signed in to ${meta.name} after 10 minutes.`, 'timeout')
   }

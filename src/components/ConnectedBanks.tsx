@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { Plus, RefreshCw, Unplug, Key, User, Eye, EyeOff, Loader2 } from 'lucide-react'
 import { connectBank, disconnectBank, syncBank, type BankInfo, fetchKeychainStatus, saveKeychainCredentials, deleteKeychainCredentials, type KeychainStatus, submitTwofaCode } from '@/banks'
 import { BankMonogram, BetaBadge, useBanks } from '@/components/BankBits'
@@ -22,8 +22,9 @@ export function ConnectedBanks({ onConnect }: { onConnect: () => void }) {
   const [keychainForm, setKeychainForm] = useState({ username: '', password: '', showPassword: false })
   const [keychainBusy, setKeychainBusy] = useState(false)
   const [twofaDialog, setTwofaDialog] = useState<{ bank: BankInfo } | null>(null)
-  const [twofaCode, setTwofaCode] = useState('')
+  const [twofaCode, setTwofaCodeState] = useState('')
   const [twofaBusy, setTwofaBusy] = useState(false)
+  const twofaCodeRef = useRef('')
   const l = linked()
   const anyRunning = !!banks?.some((b) => b.running)
   const list = (banks ?? []).filter((b) => b.connected || b.needsSignIn || b.running || b.hasProfile)
@@ -35,32 +36,68 @@ export function ConnectedBanks({ onConnect }: { onConnect: () => void }) {
     await refresh()
   }
 
-  // Poll for 2FA requests
+  const twofaBankIdRef = useRef<string | null>(null)
+
+  // Poll for 2FA requests only while a bank is actually syncing.
   useEffect(() => {
-    let interval: ReturnType<typeof setInterval>
+    let stop = false
+    let timer: ReturnType<typeof setTimeout> | undefined
     async function checkTwofa() {
-      if (!banks || twofaDialog) return
-      for (const b of banks) {
-        if (b.running && !twofaDialog) {
-          try {
-            const r = await fetch(`/api/keychain/${encodeURIComponent(b.id)}/twofa`, { headers: { 'x-levels': '1' } })
-            const data = await r.json()
-            if (data.pending === true) {
-              setTwofaDialog({ bank: b })
-              // Start polling for code consumption
-              pollTwofa(b.id)
-              break
-            }
-          } catch {
-            // Ignore errors
+      if (stop || twofaBankIdRef.current) return
+      const running = (banks ?? []).find((b) => b.running)
+      if (running) {
+        try {
+          const r = await fetch(`/api/keychain/${encodeURIComponent(running.id)}/twofa`, { headers: { 'x-levels': '1' } })
+          const data = await r.json()
+          if (data.pending === true && !twofaBankIdRef.current) {
+            twofaBankIdRef.current = running.id
+            setTwofaDialog({ bank: running })
           }
+        } catch {
+          // Ignore errors; the next bank poll retries.
+        }
+      }
+      if (!stop) timer = setTimeout(checkTwofa, 2_000)
+    }
+    checkTwofa()
+    return () => {
+      stop = true
+      if (timer) clearTimeout(timer)
+    }
+  }, [banks])
+
+  useEffect(() => {
+    if (twofaDialog) return
+    twofaCodeRef.current = ''
+    setTwofaCodeState('')
+  }, [twofaDialog])
+
+  useEffect(() => {
+    if (!twofaDialog) return
+    let stop = false
+    const bankId = twofaDialog.bank.id
+    async function watch() {
+      while (!stop) {
+        await new Promise((r) => setTimeout(r, 2_000))
+        try {
+          const r = await fetch(`/api/keychain/${encodeURIComponent(bankId)}/twofa`, { headers: { 'x-levels': '1' } })
+          const data = await r.json()
+          // The runner consumed the code (request file deleted) or it timed out.
+          if (data.ok && data.pending === false) {
+            twofaBankIdRef.current = null
+            setTwofaDialog(null)
+            break
+          }
+        } catch {
+          // Keep watching while the sync runs.
         }
       }
     }
-    checkTwofa()
-    interval = setInterval(checkTwofa, 5000)
-    return () => clearInterval(interval)
-  }, [banks, twofaDialog])
+    void watch()
+    return () => {
+      stop = true
+    }
+  }, [twofaDialog])
 
   async function onDisconnect() {
     if (!confirming) return
@@ -120,37 +157,27 @@ export function ConnectedBanks({ onConnect }: { onConnect: () => void }) {
     }
   }
 
+  function onTwofaCodeChange(value: string) {
+    const next = value.replace(/\D/g, '').slice(0, 8)
+    twofaCodeRef.current = next
+    setTwofaCodeState(next)
+  }
+
   async function submitTwofa() {
-    const { bank } = twofaDialog!
-    if (!twofaCode || !/^\d{4,8}$/.test(twofaCode)) return
+    const bank = twofaDialog?.bank
+    if (!bank) return
+    const code = twofaCodeRef.current
+    if (!code || !/^\d{4,8}$/.test(code)) return
     setTwofaBusy(true)
-    const err = await submitTwofaCode(bank.id, twofaCode)
+    const err = await submitTwofaCode(bank.id, code)
     setTwofaBusy(false)
     if (err) {
       setMsg(err)
     } else {
       setMsg(`2FA code submitted for ${bank.name}`)
-      setTwofaDialog(null)
-      setTwofaCode('')
+      // Keep the dialog open until the runner consumes it (the watcher above
+      // closes it); refresh bank status in the meantime.
       await refresh()
-    }
-  }
-
-  async function pollTwofa(bankId: string) {
-    while (twofaDialog?.bank.id === bankId) {
-      await new Promise((r) => setTimeout(r, 2000))
-      try {
-        const r = await fetch(`/api/keychain/${encodeURIComponent(bankId)}/twofa`, { headers: { 'x-levels': '1' } })
-        const data = await r.json()
-        if (data.pending === false && data.code) {
-          // Code was consumed by runner, close dialog
-          setTwofaDialog(null)
-          setTwofaCode('')
-          break
-        }
-      } catch {
-        // Ignore errors, keep polling
-      }
     }
   }
 
@@ -399,7 +426,8 @@ export function ConnectedBanks({ onConnect }: { onConnect: () => void }) {
         onOpenChange={(open) => {
           if (!open && !twofaBusy) {
             setTwofaDialog(null)
-            setTwofaCode('')
+            twofaCodeRef.current = ''
+            setTwofaCodeState('')
           }
         }}
       >
@@ -420,7 +448,7 @@ export function ConnectedBanks({ onConnect }: { onConnect: () => void }) {
                 <Input
                   type="text"
                   value={twofaCode}
-                  onChange={(e) => setTwofaCode(e.target.value.replace(/\D/g, '').slice(0, 8))}
+                  onChange={(e) => onTwofaCodeChange(e.target.value)}
                   placeholder="123456"
                   disabled={twofaBusy}
                   autoFocus
@@ -436,7 +464,7 @@ export function ConnectedBanks({ onConnect }: { onConnect: () => void }) {
                 type="button"
                 variant="ghost"
                 disabled={twofaBusy}
-                onClick={() => setTwofaDialog(null)}
+                onClick={() => { twofaBankIdRef.current = null; setTwofaDialog(null) }}
                 className="w-full sm:w-auto"
               >
                 Cancel

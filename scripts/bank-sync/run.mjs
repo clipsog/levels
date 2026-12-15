@@ -8,7 +8,8 @@
  *                    existing data/bank-browser/ profile if it already has one).
  *   --headed         Open a visible browser window (needed the first time, and
  *                    whenever the session expired or 2FA is asked for — the user
- *                    signs in by hand, the code never types credentials).
+ *                    signs in by hand, or Levels autofills from the macOS
+ *                    Keychain and asks for a 2FA code in the Levels UI).
  *                    Default is headless (for the 6-hour schedule).
  *   --discover       Capture KOHO page structure to data/bank-sync/discover-koho.json
  *                    (no account numbers, no balances) so selectors can be built.
@@ -243,6 +244,9 @@ try {
     adapter.forceRelearn?.()
   }
   report('sign-in', headed ? `Sign in to ${adapter.name} in the window that opened.` : `Checking the saved ${adapter.name} session…`)
+  // Pass the local API port through so a provider can ask the Levels UI for a
+  // 2FA code (it only ever reads the sanitized result back from the server).
+  process.env.LEVELS_API_PORT = String(port)
   await adapter.ensureLogin(page, { headed })
   report('reading', 'Signed in. Reading accounts…')
   // Signed in: the visible window gets out of the way; the sync continues in the same session.
