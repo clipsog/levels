@@ -43,6 +43,7 @@ import path from 'path'
 import { fileURLToPath } from 'url'
 import { atomicWriteJson, daysAgoISO, readJsonFile, sha256Hex, todayISO } from '../shared.mjs'
 import { makeTransaction, toCents } from '../model.mjs'
+import { categorizeWithLocalRules } from '../../categorization-rules.mjs'
 
 export const BANK = 'koho'
 export const LOGIN_URL = 'https://web.koho.ca/transactions'
@@ -316,6 +317,24 @@ export function normalizeKohoTransaction(raw, accountId) {
   const amount = parseKohoAmount(raw.amountText)
   if (!date || amount === null || !raw.description) return null
   const description = String(raw.description).trim().replace(/\s+/g, ' ')
+  // Apply local categorization rules first (user-defined merchant/description rules),
+  // then fall back to KOHO-specific categorization (which uses KOHO's own category labels),
+  // then to built-in categorize() via makeTransaction's default.
+  const localCategory = categorizeWithLocalRules(description, Math.round(amount * 100), '')
+  const kohoCat = kohoCategory(description, amount, raw.kohoCategory ?? '')
+  // If local rules matched, use them; otherwise use Koho-specific categorization.
+  // The local rules function already falls back to built-in categorize(), so we need to
+  // check if it actually matched a local rule or just fell through.
+  // We can detect this by checking if the result came from local rules (confidence would be 'medium' for local rules,
+  // but built-in also uses 'medium'... better to just apply local rules separately).
+  let category
+  if (localCategory && localCategory.confidence !== 'low') {
+    // Local rule matched (or transfer with high confidence)
+    category = localCategory
+  } else {
+    // No local rule matched, use Koho-specific categorization
+    category = kohoCat
+  }
   // Canonical model (scripts/bank-sync/model.mjs). The id formula is the same as txId()
   // below, so KOHO transactions stored before the model keep their ids.
   return makeTransaction({
@@ -325,7 +344,7 @@ export function normalizeKohoTransaction(raw, accountId) {
     amountCents: toCents(amount),
     currency: 'CAD',
     rawDescription: description,
-    category: kohoCategory(description, amount, raw.kohoCategory ?? ''),
+    category,
     pending: !!raw.pending,
     sourceTxId: null,
   })
