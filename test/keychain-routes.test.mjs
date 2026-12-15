@@ -12,6 +12,7 @@ function createMockSpawn(responses) {
     const key = args.join(' ')
     const response = responses.get(key) || { code: 1, stdout: '', stderr: 'not mocked' }
     const child = {
+      stdin: { write: () => {}, end: () => {}, on: () => {} },
       stdout: { on: (event, cb) => { if (event === 'data') cb(response.stdout) } },
       stderr: { on: (event, cb) => { if (event === 'data') cb(response.stderr) } },
       on: (event, cb) => { if (event === 'close') cb(response.code) },
@@ -77,7 +78,7 @@ test('GET /api/keychain/:bankId returns exists=true and username when credential
 
 test('POST /api/keychain/:bankId saves credentials', async () => {
   const mockSpawn = createMockSpawn(new Map([
-    ['add-generic-password -s levels-bank-koho -a user@example.com -U', { code: 0, stdout: '', stderr: '' }],
+    ['-i add-generic-password -s levels-bank-koho -a user@example.com -U -w', { code: 0, stdout: '', stderr: '' }],
   ]))
   __setSpawnFn(mockSpawn)
   const app = await makeApp()

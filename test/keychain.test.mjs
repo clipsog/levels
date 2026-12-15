@@ -2,11 +2,19 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { setKeychainCredentials, getKeychainCredentials, deleteKeychainCredentials, hasKeychainCredentials, __setSpawnFn, __resetSpawnFn } from '../scripts/keychain.mjs'
 
-function createMockSpawn(responses) {
+function createMockSpawn(responses, seen = {}) {
   return (cmd, args) => {
+    seen.cmd = cmd
+    seen.args = [...args]
+    seen.stdin = ''
     const key = args.join(' ')
     const response = responses.get(key) || { code: 1, stdout: '', stderr: 'not mocked' }
     const child = {
+      stdin: {
+        write: (data) => { seen.stdin += String(data) },
+        end: () => {},
+        on: () => {},
+      },
       stdout: { on: (event, cb) => { if (event === 'data') cb(response.stdout) } },
       stderr: { on: (event, cb) => { if (event === 'data') cb(response.stderr) } },
       on: (event, cb) => { if (event === 'close') cb(response.code) },
@@ -15,13 +23,19 @@ function createMockSpawn(responses) {
   }
 }
 
-test('setKeychainCredentials calls security add-generic-password with correct args and writes password to stdin', async () => {
+test('setKeychainCredentials uses security -i and feeds the password via stdin, never argv', async () => {
+  const seen = {}
   const mockSpawn = createMockSpawn(new Map([
-    ['add-generic-password -s levels-bank-koho -a user@example.com -U', { code: 0, stdout: '', stderr: '' }],
-  ]))
+    ['-i add-generic-password -s levels-bank-koho -a user@example.com -U -w', { code: 0, stdout: '', stderr: '' }],
+  ]), seen)
   __setSpawnFn(mockSpawn)
   await setKeychainCredentials('koho', 'user@example.com', 'secret123')
   __resetSpawnFn()
+  assert.equal(seen.cmd, 'security')
+  assert.deepEqual(seen.args, ['-i', 'add-generic-password', '-s', 'levels-bank-koho', '-a', 'user@example.com', '-U', '-w'])
+  assert.equal(seen.args.includes('secret123'), false)
+  // Prompt mode asks for the password twice.
+  assert.equal(seen.stdin, 'secret123\nsecret123\n')
 })
 
 test('getKeychainCredentials returns credentials when found', async () => {

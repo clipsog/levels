@@ -21,24 +21,31 @@ export function __resetSpawnFn() { spawnFn = spawn }
 export function setKeychainCredentials(bankId, username, password) {
   return new Promise((resolve, reject) => {
     const service = `levels-bank-${bankId}`
+    // `security -i` runs interactive mode; with `-w` as the final argument it
+    // prompts on stdin ("password data for new item:") and asks to retype it.
+    // Feeding the password only via stdin keeps it out of argv / `ps` output.
     const args = [
+      '-i',
       'add-generic-password',
       '-s', service,
       '-a', username,
       '-U', // Update if exists
+      '-w', // Last option: prompt for the password on stdin
     ]
     const child = spawnFn('security', args)
     let stderr = ''
     child.stderr.on('data', (data) => { stderr += data.toString() })
+    child.stdin.on('error', () => {})
+    child.on('error', reject)
     child.on('close', (code) => {
       if (code === 0) {
         resolve()
       } else {
-        reject(new Error(`security add-generic-password failed (code ${code}): ${stderr.trim()}`))
+        const detail = stderr.trim().replace(/^security:\s*/i, '')
+        reject(new Error(`security add-generic-password failed (code ${code}): ${detail}`))
       }
     })
-    // Write password to stdin (security -i reads from stdin)
-    child.stdin.write(password)
+    child.stdin.write(`${password}\n${password}\n`)
     child.stdin.end()
   })
 }
