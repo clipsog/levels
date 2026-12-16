@@ -237,7 +237,7 @@ function AddWalletDialog({
   onCreated: (id: string) => void
 }) {
   const [name, setName] = useState('')
-  const [network, setNetwork] = useState<BitcoinNetwork>('bitcoin')
+  const [network, setNetwork] = useState<BitcoinNetwork>('signet')
   const [descriptor, setDescriptor] = useState('')
   const [changeDescriptor, setChangeDescriptor] = useState('')
   const [busy, setBusy] = useState(false)
@@ -246,7 +246,7 @@ function AddWalletDialog({
   useEffect(() => {
     if (open) return
     setName('')
-    setNetwork('bitcoin')
+    setNetwork('signet')
     setDescriptor('')
     setChangeDescriptor('')
     setBusy(false)

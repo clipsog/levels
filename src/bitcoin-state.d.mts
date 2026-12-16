@@ -31,6 +31,14 @@ export type BitcoinSnapshot = {
   reused: BitcoinReusedAddress[]
 }
 export type Bip329Label = { type: 'tx' | 'addr' | 'output'; ref: string; label: string; origin?: string }
+export type BitcoinBroadcastOutput = { vout: number; address: string | null; amountSats: number; role: 'recipient' | 'change' }
+export type BitcoinBroadcast = {
+  txid: string
+  broadcastAt: string
+  feeSats: number
+  feeRateSatVb: number | null
+  outputs: BitcoinBroadcastOutput[]
+}
 export type BitcoinWallet = {
   id: string
   name: string
@@ -41,10 +49,11 @@ export type BitcoinWallet = {
   lastSyncedAt: string | null
   snapshot: BitcoinSnapshot | null
   labels: Bip329Label[]
+  broadcasts: BitcoinBroadcast[]
 }
 export type BitcoinState = { wallets: BitcoinWallet[] }
 
-export declare const STATE_VERSION: 5
+export declare const STATE_VERSION: 6
 export declare function normalizeBitcoinWallet(raw: unknown): BitcoinWallet | null
 export declare function emptyBitcoinState(): BitcoinState
 export declare function normalizeBitcoinState(raw: unknown): BitcoinState

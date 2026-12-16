@@ -85,7 +85,7 @@ test('settings default to unconfigured, validate URLs, persist privately and sur
     await withServer(makeApp(), async (request) => {
       const initial = await request('GET', '/api/bitcoin/settings')
       assert.equal(initial.status, 200)
-      assert.deepEqual(initial.data, { configured: false, url: null, updatedAt: null })
+      assert.deepEqual(initial.data, { configured: false, url: null, allowMainnetSend: false, updatedAt: null })
       assert.equal(existsSync(file), false)
       assert.equal(networkCalls().some((c) => c.id === 'bitcoin-esplora'), false)
 
@@ -99,10 +99,29 @@ test('settings default to unconfigured, validate URLs, persist privately and sur
       assert.equal(good.status, 200)
       assert.equal(good.data.configured, true)
       assert.equal(good.data.url, 'https://mempool.space/api')
+      assert.equal(good.data.allowMainnetSend, false)
       assert.equal(typeof good.data.updatedAt, 'string')
       assert.equal(existsSync(file), true)
       assert.equal(statSync(file).mode & 0o777, 0o600)
       assert.equal(JSON.parse(readFileSync(file, 'utf8')).url, 'https://mempool.space/api')
+      assert.equal(JSON.parse(readFileSync(file, 'utf8')).allowMainnetSend, false)
+
+      const invalidGate = await request('PUT', '/api/bitcoin/settings', { url: 'https://mempool.space/api', allowMainnetSend: 'yes' })
+      assert.equal(invalidGate.status, 400)
+      assert.match(invalidGate.data.error, /mainnet sending/)
+
+      const enabled = await request('PUT', '/api/bitcoin/settings', { url: 'https://mempool.space/api', allowMainnetSend: true })
+      assert.equal(enabled.status, 200)
+      assert.equal(enabled.data.allowMainnetSend, true)
+      assert.equal(JSON.parse(readFileSync(file, 'utf8')).allowMainnetSend, true)
+
+      const preserved = await request('PUT', '/api/bitcoin/settings', { url: 'http://127.0.0.1:50001/api' })
+      assert.equal(preserved.data.allowMainnetSend, true)
+
+      const disabled = await request('PUT', '/api/bitcoin/settings', { url: 'http://127.0.0.1:50001/api', allowMainnetSend: false })
+      assert.equal(disabled.data.allowMainnetSend, false)
+      const reenabled = await request('PUT', '/api/bitcoin/settings', { url: 'https://mempool.space/api', allowMainnetSend: true })
+      assert.equal(reenabled.data.allowMainnetSend, true)
 
       const listed = networkCalls().find((c) => c.id === 'bitcoin-esplora')
       assert.ok(listed)
@@ -111,10 +130,12 @@ test('settings default to unconfigured, validate URLs, persist privately and sur
 
       const afterGet = await request('GET', '/api/bitcoin/settings')
       assert.equal(afterGet.data.url, 'https://mempool.space/api')
+      assert.equal(afterGet.data.allowMainnetSend, true)
 
       const cleared = await request('DELETE', '/api/bitcoin/settings')
       assert.equal(cleared.status, 200)
       assert.equal(cleared.data.configured, false)
+      assert.equal(cleared.data.allowMainnetSend, false)
       assert.equal(existsSync(file), false)
       assert.equal(networkCalls().some((c) => c.id === 'bitcoin-esplora'), false)
     })

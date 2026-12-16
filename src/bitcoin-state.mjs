@@ -4,7 +4,7 @@
  * No secrets, no crypto here: only shape normalization and the v4 -> v5
  * migration that adds the `bitcoin` section.
  */
-export const STATE_VERSION = 5
+export const STATE_VERSION = 6
 
 const NETWORKS = new Set(['bitcoin', 'testnet', 'testnet4', 'signet', 'regtest'])
 const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v)
@@ -74,6 +74,31 @@ function normalizeReused(raw) {
   }
 }
 
+function normalizeBroadcastOutput(raw) {
+  if (!isObj(raw)) return null
+  const vout = num(raw.vout)
+  if (!Number.isInteger(vout) || vout < 0) return null
+  return {
+    vout,
+    address: strOrNull(raw.address),
+    amountSats: num(raw.amountSats),
+    role: raw.role === 'change' ? 'change' : 'recipient',
+  }
+}
+
+function normalizeBroadcast(raw) {
+  if (!isObj(raw)) return null
+  const txid = str(raw.txid)
+  if (!txid) return null
+  return {
+    txid,
+    broadcastAt: str(raw.broadcastAt) || new Date(0).toISOString(),
+    feeSats: num(raw.feeSats),
+    feeRateSatVb: typeof raw.feeRateSatVb === 'number' && Number.isFinite(raw.feeRateSatVb) ? raw.feeRateSatVb : null,
+    outputs: array(raw.outputs).map(normalizeBroadcastOutput).filter(Boolean),
+  }
+}
+
 function normalizeSnapshot(raw) {
   if (!isObj(raw)) return null
   return {
@@ -102,6 +127,7 @@ export function normalizeBitcoinWallet(raw) {
     lastSyncedAt: strOrNull(raw.lastSyncedAt),
     snapshot: normalizeSnapshot(raw.snapshot),
     labels: array(raw.labels).map(normalizeLabel).filter(Boolean),
+    broadcasts: array(raw.broadcasts).map(normalizeBroadcast).filter(Boolean),
   }
 }
 
@@ -115,12 +141,12 @@ export function normalizeBitcoinState(raw) {
 }
 
 export function isSupportedStateVersion(version) {
-  return version === STATE_VERSION || version === 4
+  return version === STATE_VERSION || version === 4 || version === 5
 }
 
 /**
- * Upgrade a supported stored state document (v4 or v5) to the current version.
- * Adds `bitcoin` on v4 and leaves every other section untouched.
+ * Upgrade a supported stored state document (v4, v5 or v6) to the current version.
+ * Adds `bitcoin` on v4, adds wallet `broadcasts` on v5 and leaves every other section untouched.
  */
 export function migrateStateDocument(doc) {
   if (!isObj(doc) || !isSupportedStateVersion(doc.version)) return doc

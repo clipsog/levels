@@ -9,7 +9,7 @@ import {
   normalizeBitcoinWallet,
 } from '../src/bitcoin-state.mjs'
 
-test('v4 vault documents migrate to v5 with an empty bitcoin section and everything else intact', () => {
+test('v4 vault documents migrate to v6 with an empty bitcoin section and everything else intact', () => {
   const v4 = {
     version: 4,
     accounts: [{ id: 'a1', name: 'Spending', kind: 'chequing', balance: 1234.56 }],
@@ -27,11 +27,12 @@ test('v4 vault documents migrate to v5 with an empty bitcoin section and everyth
   assert.equal(out.linkedPrefs.dupOf.x, 'y')
   assert.equal(isSupportedStateVersion(4), true)
   assert.equal(isSupportedStateVersion(5), true)
+  assert.equal(isSupportedStateVersion(6), true)
   assert.equal(isSupportedStateVersion(3), false)
-  assert.equal(isSupportedStateVersion(6), false)
+  assert.equal(isSupportedStateVersion(7), false)
 })
 
-test('v5 wallets and snapshots round-trip without losing fields', () => {
+test('v5 wallets and snapshots migrate to v6 without losing fields', () => {
   const doc = {
     version: 5,
     accounts: [],
@@ -62,7 +63,8 @@ test('v5 wallets and snapshots round-trip without losing fields', () => {
     },
   }
   const out = migrateStateDocument(doc)
-  assert.equal(out.version, 5)
+  assert.equal(out.version, STATE_VERSION)
+  assert.equal(out.version, 6)
   assert.equal(out.bitcoin.wallets.length, 1)
   const w = out.bitcoin.wallets[0]
   assert.equal(w.id, 'w1')
@@ -72,6 +74,7 @@ test('v5 wallets and snapshots round-trip without losing fields', () => {
   assert.equal(w.snapshot.txs[0].height, 1)
   assert.equal(w.snapshot.reused[0].count, 2)
   assert.deepEqual(w.labels, [{ type: 'tx', ref: 'aa', label: 'Koho withdrawal', origin: 'levels' }])
+  assert.deepEqual(w.broadcasts, [])
 })
 
 test('normalizeBitcoinState fills missing arrays and drops malformed entries', () => {
@@ -90,6 +93,15 @@ test('normalizeBitcoinState fills missing arrays and drops malformed entries', (
             { type: 'addr', ref: '', label: 'drop' },
             { type: 'utxo', ref: 'a', label: 'drop' },
           ],
+          broadcasts: [
+            null,
+            { txid: 'b'.repeat(64), broadcastAt: '2026-12-16T12:00:00.000Z', feeSats: 500, outputs: [
+              { vout: 0, address: 'bc1precipient', amountSats: 9000, role: 'recipient' },
+              { vout: 1, address: 'bc1pchange', amountSats: 500, role: 'change' },
+              { vout: -1, amountSats: 1, role: 'recipient' },
+            ] },
+            { txid: '' },
+          ],
         },
       ],
     },
@@ -107,6 +119,10 @@ test('normalizeBitcoinState fills missing arrays and drops malformed entries', (
   assert.deepEqual(w.snapshot.txs, [])
   assert.deepEqual(w.snapshot.reused, [])
   assert.deepEqual(w.labels, [{ type: 'tx', ref: 'a', label: 'ok' }])
+  assert.equal(w.broadcasts.length, 1)
+  assert.equal(w.broadcasts[0].txid, 'b'.repeat(64))
+  assert.equal(w.broadcasts[0].feeSats, 500)
+  assert.deepEqual(w.broadcasts[0].outputs.map((o) => [o.vout, o.role, o.amountSats]), [[0, 'recipient', 9000], [1, 'change', 500]])
 })
 
 test('emptyBitcoinState and normalizeBitcoinWallet are fresh and null-safe', () => {

@@ -10,6 +10,7 @@ import { commit, s } from './store'
 export type BitcoinSettings = {
   configured: boolean
   url: string | null
+  allowMainnetSend: boolean
   updatedAt: string | null
 }
 
@@ -65,6 +66,7 @@ function normalizeSettings(raw: Record<string, unknown>): BitcoinSettings {
   return {
     configured: raw.configured === true,
     url: typeof raw.url === 'string' ? raw.url : null,
+    allowMainnetSend: raw.allowMainnetSend === true,
     updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : null,
   }
 }
@@ -119,6 +121,7 @@ export async function addBitcoinWallet(input: {
     lastSyncedAt: null,
     snapshot: snapshotOf(payload),
     labels: [],
+    broadcasts: [],
   }
   s().bitcoin.wallets.push(wallet)
   commit()

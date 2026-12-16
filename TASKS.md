@@ -61,6 +61,16 @@ Active milestone: Bitcoin self-custody, Phase 1 (watch-only) — see **Self-cust
 - [x] Step 5: Bitcoin view (setup, backend settings, sync, receive address, UTXOs, labels) + bank vs self-custody dashboard split
 - [x] Step 6/7: Full test suite + build pass; summary
 
+## Phase 2 (self-custody send flow — approved plan)
+
+Libraries: BDK only for transaction/fee/verify/broadcast; `bbqr@1.2.0` (exact) for animated PSBT QR; `@zxing/browser@0.2.1` (exact, lazy-loaded) for QR import. Test signing uses a throwaway test key only inside test files; tests never broadcast externally (mocked Esplora only).
+
+- [x] Step 1: Network support (default new test wallet to signet), server-enforced `allowMainnetSend=false` setting, vault v6 with wallet broadcasts + v4/v5 migration
+- [ ] Step 2: Fee estimates from configured Esplora + manual fee; BDK PSBT build with recipient validation, coin control + labels, fresh change; no default backend
+- [ ] Step 3: BDK signed PSBT verification (matches unsigned PSBT, fully signed) + explicit-confirm broadcast + save txid/auto-label outputs; tests with throwaway test key and mocked Esplora
+- [ ] Step 4: Send UI (compose, review + privacy warnings, export file/base64/BBQr QR, import signed PSBT, confirm broadcast); exact-pinned QR deps
+- [ ] Step 5: Direct USB/HID plan for Jade and BitBox02 documented only; full tests + build + summary
+
 ## Next steps (Month 1)
 
 - [ ] **Koho Crypto balance — parked (needs a working read, no more sign-ins run for now).** `koho:crypto` is configured with balance selector `div.w-full.flex-1:has-text("Crypto balance")` anchored to `Crypto balance`, and `/crypto` is in `DISCOVER_PATHS`. Findings:

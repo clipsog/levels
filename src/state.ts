@@ -2,12 +2,12 @@ import { uid } from './format'
 import { STATE_VERSION, emptyBitcoinState, migrateStateDocument, normalizeBitcoinState } from './bitcoin-state.mjs'
 import type { BitcoinState } from './bitcoin-state.mjs'
 /**
- * Levels data model (v5): personal finance + investing + watch-only Bitcoin.
+ * Levels data model (v6): personal finance + investing + watch-only Bitcoin.
  * Saved as one JSON document through the local API (PUT /api/state → Postgres)
  * with a browser copy in localStorage.
  */
 
-export type { BitcoinState, BitcoinWallet, BitcoinSnapshot, Bip329Label, BitcoinNetwork } from './bitcoin-state.mjs'
+export type { BitcoinState, BitcoinWallet, BitcoinSnapshot, Bip329Label, BitcoinNetwork, BitcoinBroadcast } from './bitcoin-state.mjs'
 
 export const VERSION = STATE_VERSION
 
@@ -139,13 +139,13 @@ export function isState(v: unknown): v is State {
   return (
     !!s &&
     typeof s === 'object' &&
-    (version === VERSION || version === 4) &&
+    (version === VERSION || version === 4 || version === 5) &&
     Array.isArray(s.accounts) &&
     Array.isArray(s.cashflow)
   )
 }
 
-/** Fill gaps in a saved document (v4 or v5) without changing existing values; upgrades it to v5. */
+/** Fill gaps in a saved document (v4, v5 or v6) without changing existing values; upgrades it to v6. */
 export function normalize(s: State): State {
   migrateStateDocument(s)
   s.bitcoin ??= normalizeBitcoinState(s)

@@ -26,7 +26,10 @@ export function registerBitcoinRoutes(app) {
 
   app.put('/api/bitcoin/settings', guard, (req, res) => {
     try {
-      const settings = writeEsploraSettings(req.body?.url)
+      const settings = writeEsploraSettings({
+        url: req.body?.url,
+        allowMainnetSend: req.body?.allowMainnetSend,
+      })
       res.json(settings)
     } catch (err) {
       res.status(400).json({ error: String(err?.message ?? 'Enter a valid Esplora backend URL (http:// or https://).') })
