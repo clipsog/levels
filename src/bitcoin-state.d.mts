@@ -7,6 +7,7 @@ export type BitcoinUtxo = {
   txid: string
   vout: number
   valueSats: number
+  address: string | null
   keychain: string
   index: number
   confirmed: boolean
@@ -29,7 +30,7 @@ export type BitcoinSnapshot = {
   txs: BitcoinTx[]
   reused: BitcoinReusedAddress[]
 }
-export type Bip329Label = { type: 'tx' | 'addr'; ref: string; label: string; origin?: string }
+export type Bip329Label = { type: 'tx' | 'addr' | 'output'; ref: string; label: string; origin?: string }
 export type BitcoinWallet = {
   id: string
   name: string

@@ -16,7 +16,7 @@ const array = (v) => (Array.isArray(v) ? v : [])
 
 function normalizeLabel(raw) {
   if (!isObj(raw)) return null
-  if (raw.type !== 'tx' && raw.type !== 'addr') return null
+  if (raw.type !== 'tx' && raw.type !== 'addr' && raw.type !== 'output') return null
   if (typeof raw.ref !== 'string' || !raw.ref) return null
   if (typeof raw.label !== 'string') return null
   const label = { type: raw.type, ref: raw.ref, label: raw.label }
@@ -46,6 +46,7 @@ function normalizeUtxo(raw) {
     txid: str(raw.txid),
     vout: num(raw.vout),
     valueSats: num(raw.valueSats),
+    address: strOrNull(raw.address),
     keychain: str(raw.keychain) || 'external',
     index: num(raw.index),
     confirmed: bool(raw.confirmed),

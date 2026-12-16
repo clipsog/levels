@@ -297,11 +297,18 @@ function buildSnapshot(wallet, pair) {
   for (const u of wallet.list_unspent()) {
     const txid = u.outpoint.txid.toString()
     const confirmedUtxo = txByid.get(txid)?.confirmed ?? false
+    let address = null
+    try {
+      address = wallet.peek_address(u.keychain, u.derivation_index).address.toString()
+    } catch {
+      address = null
+    }
     utxos.push({
       outpoint: u.outpoint.toString(),
       txid,
       vout: u.outpoint.vout,
       valueSats: sats(u.txout.value),
+      address,
       keychain: u.keychain,
       index: u.derivation_index,
       confirmed: confirmedUtxo,
