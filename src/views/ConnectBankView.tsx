@@ -21,6 +21,17 @@ function stateText(b: BankInfo, startedHere: boolean): { text: string; tone: str
   return null
 }
 
+function hostOf(url?: string): string {
+  try {
+    return url ? new URL(url).host : ''
+  } catch {
+    return ''
+  }
+}
+
+// Internal providers, not banks a person picks here.
+const HIDDEN_PROVIDERS = new Set(['plaid', 'direct-login'])
+
 export function ConnectBankView({ onDone }: { onDone: () => void }) {
   const { banks, refresh, error } = useBanks()
   const [query, setQuery] = useState('')
@@ -30,7 +41,7 @@ export function ConnectBankView({ onDone }: { onDone: () => void }) {
 
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase()
-    return (banks ?? []).filter((b) => !q || b.name.toLowerCase().includes(q) || b.id.includes(q))
+    return (banks ?? []).filter((b) => !HIDDEN_PROVIDERS.has(b.id)).filter((b) => !q || b.name.toLowerCase().includes(q) || b.id.includes(q))
   }, [banks, query])
 
   async function onConnect(b: BankInfo) {
@@ -125,7 +136,7 @@ export function ConnectBankView({ onDone }: { onDone: () => void }) {
                         {st.text}
                       </div>
                     ) : (
-                      <div className="text-xs text-muted-foreground mt-0.5 truncate">{new URL(b.loginUrl).host}</div>
+                      <div className="text-xs text-muted-foreground mt-0.5 truncate">{hostOf(b.loginUrl)}</div>
                     )}
                   </div>
                   {b.running ? (
