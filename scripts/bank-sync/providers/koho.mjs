@@ -670,6 +670,18 @@ export async function readKohoBalance(page, entry) {
     // Redacted structure diagnostics (no amounts): how far the first $ sits from
     // the label, and which elements carry the label — distinguishes a too-tight
     // anchor window from a masked/hidden balance or the wrong rendered copy.
+    // Also: the label-end→first-$ distance in the text we actually read, and the
+    // intervening characters with digit runs redacted (structure only, no values).
+    const redactNums = (s) => String(s ?? '').replace(/\$[\d,]+(?:\.\d+)?/g, '[amount]').replace(/\d+/g, '[n]')
+    const diagIn = (text, label) => {
+      const t = String(text ?? '')
+      const i = label ? t.toLowerCase().indexOf(label.toLowerCase()) : -1
+      if (i < 0) return { dist: -1, between: '(no label)' }
+      const after = t.slice(i + label.length)
+      const m = after.match(/\$/)
+      if (!m) return { dist: -1, between: '(label, no $)' }
+      return { dist: m.index, between: redactNums(after.slice(0, m.index)).slice(0, 60) }
+    }
     const probe = await page.evaluate((label) => {
       const t = (document.body?.textContent ?? '').replace(/\s+/g, ' ')
       const low = t.toLowerCase()
@@ -681,7 +693,8 @@ export async function readKohoBalance(page, entry) {
         : []
       return { dollarDist, labelled: labelled.slice(0, 4), textLen: t.length }
     }, entry.balanceAfter ?? '').catch(() => ({ dollarDist: -1, labelled: [], textLen: 0 }))
-    console.log(`Balance unreadable for ${entry.name ?? entry.id}: cardFound=${cardFound} labelFound=${labelFound} dollarFound=${dollarFound} dollarDist=${probe.dollarDist} labelled=${probe.labelled.join(';') || '(none)'}. Trying the Show-balance toggle…`)
+    const inCard = diagIn(cardText, entry.balanceAfter ?? '')
+    console.log(`Balance unreadable for ${entry.name ?? entry.id}: cardFound=${cardFound} labelFound=${labelFound} dollarFound=${dollarFound} dollarDist=${probe.dollarDist} labelled=${probe.labelled.join(';') || '(none)'} cardDist=${inCard.dist} between=${JSON.stringify(inCard.between)}. Trying the Show-balance toggle…`)
     revealed = await tryRevealBalance(page)
     if (revealed) {
       cardText = await textOf(page.locator(entry.balance))
