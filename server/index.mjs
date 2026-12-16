@@ -7,6 +7,7 @@ import { isLoopback, mergeLinked, validateSync } from './linked.mjs'
 import { registerSyncRoutes } from './sync-webhook.mjs'
 import { registerLocalSyncRoutes } from './local-sync.mjs'
 import { registerBankRoutes } from './banks.mjs'
+import { registerPlaidRoutes } from './plaid.mjs'
 import { registerKeychainRoutes } from './keychain.mjs'
 import { registerBitcoinRoutes } from './bitcoin-routes.mjs'
 import { getSyncMode } from './sync-mode.mjs'
@@ -126,6 +127,9 @@ registerBitcoinRoutes(app)
 
 /** Connected banks (GET /api/banks) and Disconnect (DELETE /api/banks/:id). Loopback only. */
 registerBankRoutes(app, { loadLinked: async () => (await loadState(LINKED_KEY)) ?? null, saveLinked: (v) => saveState(LINKED_KEY, v) })
+
+/** Plaid integration: Link token, token exchange, sync, disconnect. Loopback only. */
+registerPlaidRoutes(app, { loadLinked: async () => (await loadState(LINKED_KEY)) ?? null, saveLinked: (v) => saveState(LINKED_KEY, v) })
 
 /** USD→CAD rate for pending income (server-side, cached). */
 if (process.env.LEVELS_FX_ENABLED !== '0') registerFxRoutes(app)

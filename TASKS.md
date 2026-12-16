@@ -95,3 +95,23 @@ Libraries: BDK only for transaction/fee/verify/broadcast; `bbqr@1.2.0` (exact) f
 - Never touch or commit `data/` (real data, bank browser profile, app icons).
 - `npm run db:restore` implemented with validation, safety copy, and full test coverage.
 - Keychain login is opt-in per bank (Bank view → key icon). Saved passwords live only in the macOS Keychain (`levels-bank-<bankId>`), written via `security -i` with the password on stdin — never argv, repo files, SQLite, or logs. In-flight 2FA codes briefly sit in a `0600` file under `data/bank-sync/twofa/` until consumed/cleared; never commit `data/`.
+
+## Plaid integration (multi-bank, done)
+
+Setup steps for Carl (no key values in this file):
+1. Create a Plaid account at https://plaid.com/ and request a Trial tier (Sandbox is free and used by default).
+2. In the Plaid Dashboard, note your `client_id` and `secret` (Sandbox credentials).
+3. Add them to the macOS Keychain (service `levels-plaid`), account names `client_id` and `secret`, e.g.:
+   - `security add-generic-password -s levels-plaid -a client_id -w` (enter client_id when prompted)
+   - `security add-generic-password -s levels-plaid -a secret -w` (enter secret when prompted)
+4. Restart Levels. The app reads credentials from the Keychain at runtime — never from the repo, `.env`, or logs.
+5. In the Levels app: Connect a bank → Plaid → Plaid Link opens, exchange the public token, then sync. Accounts and transactions appear in the same views as other bank sources.
+6. If Plaid is not configured, the app shows "Plaid not configured — add Plaid client_id and secret to the macOS Keychain (service levels-plaid)" instead of crashing.
+7. If an item needs re-auth (ITEM_LOGIN_REQUIRED), the app shows "Plaid item needs re-auth — connect via Plaid Link again."
+
+Tests use mocks/fixtures only (mocked `security` CLI and mocked `fetch`), never the real Plaid API or real Keychain. Environment defaults to Sandbox (`PLAID_ENV`).
+
+## v2 note — do not build
+
+- USB/HID support for Jade and BitBox02 is v2. Do not build it. Levels remains Esplora-only for sync and broadcast.
+- Any future Jade/BitBox02 support must keep private keys on the device: Levels exports unsigned PSBT via file/base64/BBQr QR and imports signed PSBT only; Levels never holds keys, seeds, or PIN material.

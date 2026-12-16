@@ -95,5 +95,6 @@ test('the Canadian bank list: real names, https login URLs on the bank\'s own do
   }
   const summary = providerSummaries()
   assert.equal(summary.find((s) => s.id === 'koho').status, 'supported')
-  assert.equal(summary.filter((s) => s.status === 'beta, untested').length, want.length)
+  // 11 Canadian banks + Plaid (beta, API-driven)
+  assert.equal(summary.filter((s) => s.status === 'beta, untested').length, want.length + 1)
 })

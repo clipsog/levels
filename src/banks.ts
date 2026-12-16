@@ -101,6 +101,68 @@ export async function submitTwofaCode(bankId: string, code: string): Promise<str
   return runError(r)
 }
 
+/** Plaid integration. */
+
+export type PlaidStatus = {
+  ok: boolean
+  configured: boolean
+  connected: boolean
+  hasCursor: boolean
+}
+
+export type PlaidLinkToken = {
+  ok: boolean
+  link_token: string
+}
+
+export type PlaidExchangeToken = {
+  ok: boolean
+  access_token: string
+  item_id: string
+}
+
+export type PlaidSyncResult = {
+  ok: boolean
+  syncedAt: string
+  accounts: number
+  transactionsReceived: number
+  transactionsAdded: number
+  transactionsStored: number
+  carriedBalances: string[]
+  omittedAccounts: string[]
+  wouldAdd: number
+}
+
+/** Check whether Plaid is configured (client_id/secret in Keychain) and connected (access token stored). */
+export async function fetchPlaidStatus(): Promise<PlaidStatus | null> {
+  const r = await call('GET', '/api/plaid/status')
+  return r.status === 200 ? (r.data as PlaidStatus) : null
+}
+
+/** Create a Plaid Link token for the app to open Plaid Link. */
+export async function createPlaidLinkToken(): Promise<PlaidLinkToken | null> {
+  const r = await call('POST', '/api/plaid/link-token')
+  return r.status === 200 ? (r.data as PlaidLinkToken) : null
+}
+
+/** Exchange a Plaid Link public_token for an access_token, stored in the macOS Keychain. */
+export async function exchangePlaidPublicToken(publicToken: string): Promise<PlaidExchangeToken | null> {
+  const r = await call('POST', '/api/plaid/exchange-token', { public_token: publicToken })
+  return r.status === 200 ? (r.data as PlaidExchangeToken) : null
+}
+
+/** Sync Plaid accounts + transactions via the Plaid API, POST the payload to /api/bank-sync. */
+export async function syncPlaid(): Promise<PlaidSyncResult | null> {
+  const r = await call('POST', '/api/plaid/sync')
+  return r.status === 200 ? (r.data as PlaidSyncResult) : null
+}
+
+/** Disconnect Plaid: remove the item, clear the access token, optionally remove linked data. */
+export async function disconnectPlaid(removeData: boolean): Promise<string | null> {
+  const r = await call('DELETE', '/api/plaid', { removeData })
+  return runError(r)
+}
+
 /** Two-letter badge text for a bank (no logos are downloaded). */
 export function monogram(name: string): string {
   const words = name.replace(/[^A-Za-zÀ-ÿ ]/g, ' ').split(/\s+/).filter(Boolean)
