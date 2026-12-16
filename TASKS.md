@@ -18,6 +18,8 @@ Finish Month 1 of the roadmap (Step 1, local-first Levels): Levels stores every 
 
 Branch: `multi-bank`.
 
+Active milestone: Bitcoin self-custody, Phase 1 (watch-only) — see **Self-custody principles and roadmap** below.
+
 ## Done
 
 - [x] Local-first encrypted app, AES-GCM vault, ObsidianUI interface (`af3a289`)
@@ -40,6 +42,24 @@ Branch: `multi-bank`.
 - [x] Added Koho fixture tests: duplicates, pending-to-posted transitions, category overrides surviving re-sync
 - [x] Fixed Koho Savings balance: sum Vault + RoundUps cards (h2-titled, Interest earned ignored), carry-last-known if a card is missing/hidden (`766438b`)
 - [x] Added /crypto to Koho discover/probe and a `koho:crypto` investment account with an empty balance selector (`31fad82`)
+
+## Self-custody principles and roadmap
+
+- **What Levels builds:** only the parts that are unique to us: the in → hold → out flow, the privacy layer, the link between bank/platform-held money and self-custody, and the UI. Everything security-critical (key derivation, descriptors, addresses, UTXO tracking, PSBTs, signing) comes from a battle-tested open-source library (BDK / `@bitcoindevkit/bdk-wallet-node`), never hand-written cryptography.
+- **Privacy is a swappable per-stage layer:** the backend used at each stage (in, hold, out) can be changed without changing the UX. Private by default, provable when chosen, always legal.
+- **Localhost only:** the Levels server stays bound to `127.0.0.1`; Bitcoin API routes are only available from Levels on this Mac (loopback + local page guard).
+- **No default backend:** Levels never queries any Bitcoin backend until the owner saves one in settings. UI hint suggests mempool.space (`https://mempool.space/api`) with the privacy note that a public Esplora server sees queried addresses; a self-hosted node is better.
+- **No secrets in the open:** never log descriptors, addresses, amounts, changesets or keys. Watch-only descriptors and wallet state live only in the encrypted vault. Tests use public BIP84/BIP86 vectors and a mocked local Esplora server; no network.
+- **Phases:** Phase 1 watch-only (descriptor/xpub only; backend-selectable UTXO/balance fetch; BIP-329 labels; bank vs self-custody split). Phase 2 Levels builds PSBTs, hardware wallet signs. Phase 3 Levels holds keys for small amounts, tested on signet/testnet first. Electrum deferred (BDK WASM speaks Esplora over HTTP(S) only).
+
+### Phase 1 checklist (watch-only)
+
+- [ ] Step 1: BDK Node module — accept public descriptor/xpub/zpub, reject private keys/seeds, derive next receive address, sync via Esplora, flag reused addresses; tests with public vectors + mocked Esplora
+- [ ] Step 2: Server Bitcoin settings + guarded `/api/bitcoin/*` routes; no default backend URL; listed in `/api/network` only once configured
+- [ ] Step 3: Encrypted vault model v5 with `bitcoin` wallets/snapshots; v4 migration; tests
+- [ ] Step 4: BIP-329 label parse/import/export + UTXO coin label lookup; tests
+- [ ] Step 5: Bitcoin view (setup, backend settings, sync, receive address, UTXOs, labels) + bank vs self-custody dashboard split
+- [ ] Step 6/7: Full test suite + build pass; summary
 
 ## Next steps (Month 1)
 
