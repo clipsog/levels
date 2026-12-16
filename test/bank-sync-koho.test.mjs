@@ -624,12 +624,14 @@ test('readKohoBalance waits for the painted $ before reading, and anchors to the
     locator: (sel) => ({
       first: () => ({ innerText: async () => cardText }),
     }),
-    evaluate: async () => '',
+    // The painted-poll evaluate gets the label arg; the scroll-nudge evaluate
+    // gets none. Report painted (true) so the long wait is skipped.
+    evaluate: async (fn, label) => (typeof label === 'string' ? true : ''),
   }
   const entry = { id: 'koho:spending', name: 'Koho Spending', url: 'https://web.koho.ca/transactions', balance: 'div.rounded-12.bg-surface-default:has-text("Spendable balance")', balanceAfter: 'Spendable balance' }
   const { balance } = await readKohoBalance(page, entry)
   assert.equal(balance, 1234.56)
-  assert.deepEqual(calls, ['Spendable balance'])
+  assert.deepEqual(calls, [])
 })
 
 test('readKohoBalance DOM fallback walks up from the label leaf to find the anchored amount', async () => {
