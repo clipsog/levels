@@ -5,7 +5,8 @@
  */
 import { isLoopback } from './linked.mjs'
 import { publicEsploraSettings, writeEsploraSettings, clearEsploraSettings, readEsploraSettings } from './bitcoin-settings.mjs'
-import { setupWatchWallet, syncWatchWallet } from './bitcoin.mjs'
+import { setupWatchWallet, syncWatchWallet, NOT_CONFIGURED_MSG } from './bitcoin.mjs'
+import { buildSendPsbt, fetchFeeEstimates, isMainnetDisabledError } from './bitcoin-send.mjs'
 
 function guard(req, res, next) {
   const origin = req.get('origin')
@@ -50,6 +51,40 @@ export function registerBitcoinRoutes(app) {
       res.json({ ok: true, wallet })
     } catch (err) {
       res.status(400).json({ error: String(err?.message ?? 'Could not read that descriptor.') })
+    }
+  })
+
+  app.get('/api/bitcoin/fee-estimates', guard, async (_req, res) => {
+    const settings = readEsploraSettings()
+    if (!settings) {
+      res.json({ ok: false, code: 'not-configured', error: NOT_CONFIGURED_MSG })
+      return
+    }
+    try {
+      const rates = await fetchFeeEstimates({ backendUrl: settings.url })
+      res.json({ ok: true, rates })
+    } catch (err) {
+      res.status(502).json({ error: String(err?.message ?? 'Could not fetch fee estimates from the Bitcoin backend.') })
+    }
+  })
+
+  app.post('/api/bitcoin/send/build', guard, (req, res) => {
+    const settings = readEsploraSettings()
+    try {
+      const draft = buildSendPsbt({
+        descriptor: req.body?.descriptor,
+        changeDescriptor: req.body?.changeDescriptor,
+        network: req.body?.network,
+        changesetJson: req.body?.changesetJson ?? null,
+        recipients: req.body?.recipients,
+        selectedOutpoints: req.body?.selectedOutpoints ?? null,
+        feeRateSatVb: req.body?.feeRateSatVb,
+        allowMainnetSend: settings?.allowMainnetSend === true,
+      })
+      res.json({ ok: true, draft })
+    } catch (err) {
+      const message = String(err?.message ?? 'Could not build that transaction.')
+      res.status(isMainnetDisabledError(message) ? 403 : 400).json({ error: message })
     }
   })
 

@@ -9,10 +9,20 @@ import { createHash } from 'node:crypto'
 const sha256 = (buf) => createHash('sha256').update(buf).digest()
 
 export const MAINNET_GENESIS = '000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f'
+const GENESIS = {
+  bitcoin: MAINNET_GENESIS,
+  testnet: '000000000933ea01ad0ee984209779baaec3ced90fa3f408719526f8d77f4943',
+  testnet4: '00000000da84f2bafbbc53dee25a72ae507ff4914b867c565be350b0da8bf043',
+  signet: '00000008819873e925422c1ff0f99f7cc9bbb232af63a077a480a3633bee1ef6',
+  regtest: '0f9188f13cb7b2c71f2a335e3a4fc328bf5beb436012afca590b1a11466e2206',
+}
 
 function blockHash(height) {
-  if (height === 0) return MAINNET_GENESIS
   return sha256(`mock-block-${height}`).toString('hex')
+}
+
+function genesisHash(network) {
+  return GENESIS[network] ?? MAINNET_GENESIS
 }
 
 function varint(n) {
@@ -83,16 +93,17 @@ export function makeFundingTx({ scriptPubKeyHex, valueSats, values, height, bloc
   return { txid, tx, raw, scriptHash: sha256(spk).toString('hex') }
 }
 
-export async function startMockEsplora() {
+export async function startMockEsplora({ network = 'bitcoin' } = {}) {
   const blocks = new Map()
   const txsByScriptHash = new Map()
   const requests = []
   let tipHeight = 0
   let blockTime = 1_700_000_000
   let failAll = false
+  let feeEstimates = { 1: 20, 2: 18, 3: 15, 6: 10, 12: 7, 24: 5, 144: 2, 504: 1, 1008: 1 }
 
   function addBlock(height) {
-    const prev = blocks.get(height - 1)?.id ?? blockHash(height - 1)
+    const prev = height === 1 ? genesisHash(network) : (blocks.get(height - 1)?.id ?? blockHash(height - 1))
     const summary = {
       id: blockHash(height),
       height,
@@ -112,15 +123,16 @@ export async function startMockEsplora() {
     if (height > tipHeight) tipHeight = height
     return summary
   }
+  const genesis = genesisHash(network)
   blocks.set(0, {
-    id: MAINNET_GENESIS,
+    id: genesis,
     height: 0,
     version: 1,
     timestamp: 1_231_006_505,
     tx_count: 1,
     size: 0,
     weight: 0,
-    merkle_root: MAINNET_GENESIS,
+    merkle_root: genesis,
     previousblockhash: '0'.repeat(64),
     mediantime: 1_231_006_505,
     nonce: 0,
@@ -153,6 +165,7 @@ export async function startMockEsplora() {
     }
     if (failAll) return send(503, { error: 'unavailable' })
     const url = new URL(req.url, 'http://127.0.0.1')
+    if (url.pathname === '/fee-estimates') return send(200, feeEstimates)
     if (url.pathname === '/blocks/tip/height') return send(200, String(tipHeight), 'text/plain')
     if (url.pathname === '/blocks') {
       return send(
@@ -179,6 +192,9 @@ export async function startMockEsplora() {
     addTx,
     setFailAll(value) {
       failAll = value
+    },
+    setFeeEstimates(next) {
+      feeEstimates = next
     },
     async close() {
       await new Promise((resolve) => server.close(resolve))

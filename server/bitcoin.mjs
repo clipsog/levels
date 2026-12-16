@@ -23,7 +23,7 @@ const PRIVATE_MSG =
   'Private keys and seed words are not accepted. Levels is watch-only — paste only a public descriptor or xpub/zpub.'
 const INVALID_MSG =
   'Could not read that descriptor. Paste a public Sparrow descriptor (with /0/*) or an xpub/zpub.'
-const NOT_CONFIGURED_MSG = 'No Bitcoin backend is configured yet. Add an Esplora URL in Bitcoin settings first.'
+export const NOT_CONFIGURED_MSG = 'No Bitcoin backend is configured yet. Add an Esplora URL in Bitcoin settings first.'
 const URL_MSG = 'Enter a valid Esplora backend URL (http:// or https://).'
 
 const PRIVATE_KEY_TOKEN = /(?:^|[^A-Za-z0-9])(?:x|t|y|z|u|v|Y|Z|U|V)prv[1-9A-HJ-NP-Za-km-z]{20,}/
@@ -194,7 +194,7 @@ function createAndNormalize(net, external, internal, inputs) {
   }
 }
 
-function openWallet({ pair, changesetJson }) {
+export function openWallet({ pair, changesetJson }) {
   if (!changesetJson) {
     try {
       return Wallet.create(pair.network, pair.external, pair.internal)
@@ -215,7 +215,7 @@ function openWallet({ pair, changesetJson }) {
   }
 }
 
-function takeMergedChangeset(wallet, baseJson) {
+export function takeMergedChangeset(wallet, baseJson) {
   const staged = wallet.take_staged()
   if (!staged) {
     if (!baseJson) return null
