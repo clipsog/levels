@@ -1,11 +1,15 @@
 import { uid } from './format'
+import { STATE_VERSION, emptyBitcoinState, migrateStateDocument, normalizeBitcoinState } from './bitcoin-state.mjs'
+import type { BitcoinState } from './bitcoin-state.mjs'
 /**
- * Levels data model (v4): personal finance + investing.
+ * Levels data model (v5): personal finance + investing + watch-only Bitcoin.
  * Saved as one JSON document through the local API (PUT /api/state → Postgres)
  * with a browser copy in localStorage.
  */
 
-export const VERSION = 4 as const
+export type { BitcoinState, BitcoinWallet, BitcoinSnapshot, Bip329Label, BitcoinNetwork } from './bitcoin-state.mjs'
+
+export const VERSION = STATE_VERSION
 
 export type AccountKind = 'chequing' | 'savings' | 'investment' | 'other'
 export type Account = { id: string; name: string; kind: AccountKind; balance: number }
@@ -100,6 +104,8 @@ export type State = {
   /** Your choices about linked bank data. The bank data itself is stored separately (GET /api/linked). */
   /** Money earned but not paid out yet (Clipping first). */
   pending: Pending
+  /** Watch-only Bitcoin wallets. Descriptors, sync state and labels live only in this encrypted vault. */
+  bitcoin: BitcoinState
   linkedPrefs: {
     /** manual account/card id → linked account id it duplicates, or 'none' to count it separately. */
     dupOf: Record<string, string>
@@ -123,16 +129,26 @@ export function emptyState(): State {
     investing: { holdings: [], watch: {}, earnings: [], accounts: [] },
     linkedPrefs: { dupOf: {}, txCategory: {}, merchantCategory: {}, dismissed: [] },
     pending: { items: [], fxOverride: null },
+    bitcoin: emptyBitcoinState(),
   }
 }
 
 export function isState(v: unknown): v is State {
   const s = v as Partial<State> | null
-  return !!s && typeof s === 'object' && s.version === VERSION && Array.isArray(s.accounts) && Array.isArray(s.cashflow)
+  const version = (s as { version?: unknown } | null)?.version
+  return (
+    !!s &&
+    typeof s === 'object' &&
+    (version === VERSION || version === 4) &&
+    Array.isArray(s.accounts) &&
+    Array.isArray(s.cashflow)
+  )
 }
 
-/** Fill gaps in a saved v4 document without changing existing values. */
+/** Fill gaps in a saved document (v4 or v5) without changing existing values; upgrades it to v5. */
 export function normalize(s: State): State {
+  migrateStateDocument(s)
+  s.bitcoin ??= normalizeBitcoinState(s)
   s.accounts ??= []
   s.cashflow ??= []
   s.budget ??= { categories: [], spends: [] }
