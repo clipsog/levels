@@ -7,7 +7,7 @@ import type { BitcoinState } from './bitcoin-state.mjs'
  * with a browser copy in localStorage.
  */
 
-export type { BitcoinState, BitcoinWallet, BitcoinSnapshot, Bip329Label, BitcoinNetwork, BitcoinBroadcast } from './bitcoin-state.mjs'
+export type { BitcoinState, BitcoinWallet, BitcoinSnapshot, Bip329Label, BitcoinNetwork, BitcoinBroadcast, BitcoinBroadcastOutput } from './bitcoin-state.mjs'
 
 export const VERSION = STATE_VERSION
 

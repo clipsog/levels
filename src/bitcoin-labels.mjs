@@ -175,3 +175,23 @@ export function utxoCoinLabel(labels, utxo) {
   const found = utxoLabels(labels, utxo)
   return found.output ?? found.address ?? found.tx ?? null
 }
+
+
+/**
+ * Auto-label outputs of a broadcast transaction in BIP-329: recipient outputs
+ * become "Sent" and wallet change outputs become "Change". Existing output
+ * labels are preserved; the input array is never mutated.
+ */
+export function autoLabelOutputs(labels, txid, outputs) {
+  let next = Array.isArray(labels) ? [...labels] : []
+  if (typeof txid !== 'string' || !/^[0-9a-fA-F]{64}$/.test(txid)) return next
+  const id = txid.toLowerCase()
+  for (const output of Array.isArray(outputs) ? outputs : []) {
+    if (!output || !Number.isSafeInteger(output.vout) || output.vout < 0) continue
+    const ref = `${id}:${output.vout}`
+    if (findLabel(next, 'output', ref)) continue
+    const label = output.role === 'change' ? 'Change' : 'Sent'
+    next = setLabel(next, { type: 'output', ref, label })
+  }
+  return next
+}

@@ -16,3 +16,10 @@ export declare function setLabel(labels: Bip329Label[], input: LabelInput): Bip3
 export declare function removeLabel(labels: Bip329Label[], type: string, ref: unknown): Bip329Label[]
 export declare function utxoLabels(labels: Bip329Label[], utxo: UtxoLike | null): UtxoLabelLookup
 export declare function utxoCoinLabel(labels: Bip329Label[], utxo: UtxoLike | null): string | null
+
+export type BroadcastOutputLike = { vout: number; role?: 'recipient' | 'change' }
+export declare function autoLabelOutputs(
+  labels: Bip329Label[],
+  txid: string,
+  outputs: BroadcastOutputLike[],
+): Bip329Label[]

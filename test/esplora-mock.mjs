@@ -33,6 +33,55 @@ function varint(n) {
   return b
 }
 
+function readVarInt(buf, offset) {
+  const first = buf[offset]
+  if (first < 0xfd) return { value: first, next: offset + 1 }
+  if (first === 0xfd) return { value: buf.readUInt16LE(offset + 1), next: offset + 3 }
+  if (first === 0xfe) return { value: buf.readUInt32LE(offset + 1), next: offset + 5 }
+  return { value: Number(buf.readBigUInt64LE(offset + 1)), next: offset + 9 }
+}
+
+function txidFromRaw(raw) {
+  let offset = 4
+  const version = raw.subarray(0, 4)
+  let segwit = false
+  if (raw[offset] === 0 && raw[offset + 1] === 1) {
+    segwit = true
+    offset += 2
+  }
+  const bodyStart = offset
+  const vin = readVarInt(raw, offset)
+  offset = vin.next
+  for (let i = 0; i < vin.value; i += 1) {
+    offset += 36
+    const scriptLen = readVarInt(raw, offset)
+    offset = scriptLen.next + scriptLen.value
+    offset += 4
+  }
+  const vout = readVarInt(raw, offset)
+  offset = vout.next
+  for (let i = 0; i < vout.value; i += 1) {
+    offset += 8
+    const scriptLen = readVarInt(raw, offset)
+    offset = scriptLen.next + scriptLen.value
+  }
+  const bodyEnd = offset
+  if (segwit) {
+    for (let i = 0; i < vin.value; i += 1) {
+      const items = readVarInt(raw, offset)
+      offset = items.next
+      for (let j = 0; j < items.value; j += 1) {
+        const itemLen = readVarInt(raw, offset)
+        offset = itemLen.next + itemLen.value
+      }
+    }
+  }
+  if (offset !== raw.length - 4) throw new Error('bad raw transaction')
+  const locktime = raw.subarray(offset)
+  const stripped = Buffer.concat([version, raw.subarray(bodyStart, bodyEnd), locktime])
+  return Buffer.from(sha256(sha256(stripped))).reverse().toString('hex')
+}
+
 function u32(n) {
   const b = Buffer.alloc(4)
   b.writeUInt32LE(n)
@@ -101,6 +150,7 @@ export async function startMockEsplora({ network = 'bitcoin' } = {}) {
   let blockTime = 1_700_000_000
   let failAll = false
   let feeEstimates = { 1: 20, 2: 18, 3: 15, 6: 10, 12: 7, 24: 5, 144: 2, 504: 1, 1008: 1 }
+  const broadcasts = []
 
   function addBlock(height) {
     const prev = height === 1 ? genesisHash(network) : (blocks.get(height - 1)?.id ?? blockHash(height - 1))
@@ -163,8 +213,24 @@ export async function startMockEsplora({ network = 'bitcoin' } = {}) {
       res.writeHead(code, { 'content-type': type })
       res.end(typeof body === 'string' ? body : JSON.stringify(body))
     }
-    if (failAll) return send(503, { error: 'unavailable' })
     const url = new URL(req.url, 'http://127.0.0.1')
+    if (req.method === 'POST' && url.pathname === '/tx') {
+      const chunks = []
+      req.on('data', (chunk) => chunks.push(chunk))
+      req.on('end', () => {
+        if (failAll) return send(503, { error: 'unavailable' })
+        try {
+          const raw = Buffer.from(Buffer.concat(chunks).toString('utf8').trim(), 'hex')
+          const txid = txidFromRaw(raw)
+          broadcasts.push({ txid, rawHex: raw.toString('hex') })
+          send(200, txid, 'text/plain')
+        } catch {
+          send(400, { error: 'bad transaction' })
+        }
+      })
+      return
+    }
+    if (failAll) return send(503, { error: 'unavailable' })
     if (url.pathname === '/fee-estimates') return send(200, feeEstimates)
     if (url.pathname === '/blocks/tip/height') return send(200, String(tipHeight), 'text/plain')
     if (url.pathname === '/blocks') {
@@ -193,6 +259,7 @@ export async function startMockEsplora({ network = 'bitcoin' } = {}) {
     setFailAll(value) {
       failAll = value
     },
+    broadcasts,
     setFeeEstimates(next) {
       feeEstimates = next
     },

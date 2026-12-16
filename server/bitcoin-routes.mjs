@@ -6,7 +6,13 @@
 import { isLoopback } from './linked.mjs'
 import { publicEsploraSettings, writeEsploraSettings, clearEsploraSettings, readEsploraSettings } from './bitcoin-settings.mjs'
 import { setupWatchWallet, syncWatchWallet, NOT_CONFIGURED_MSG } from './bitcoin.mjs'
-import { buildSendPsbt, fetchFeeEstimates, isMainnetDisabledError } from './bitcoin-send.mjs'
+import {
+  broadcastSignedPsbt,
+  buildSendPsbt,
+  fetchFeeEstimates,
+  isMainnetDisabledError,
+  verifySignedPsbt,
+} from './bitcoin-send.mjs'
 
 function guard(req, res, next) {
   const origin = req.get('origin')
@@ -85,6 +91,53 @@ export function registerBitcoinRoutes(app) {
     } catch (err) {
       const message = String(err?.message ?? 'Could not build that transaction.')
       res.status(isMainnetDisabledError(message) ? 403 : 400).json({ error: message })
+    }
+  })
+
+  app.post('/api/bitcoin/send/verify', guard, (req, res) => {
+    const settings = readEsploraSettings()
+    try {
+      const verified = verifySignedPsbt({
+        network: req.body?.network,
+        descriptor: req.body?.descriptor,
+        changeDescriptor: req.body?.changeDescriptor,
+        unsignedPsbtBase64: req.body?.unsignedPsbtBase64,
+        signedPsbtBase64: req.body?.signedPsbtBase64,
+        allowMainnetSend: settings?.allowMainnetSend === true,
+      })
+      res.json({ ok: true, ...verified })
+    } catch (err) {
+      const message = String(err?.message ?? 'Could not verify that signed PSBT.')
+      res.status(isMainnetDisabledError(message) ? 403 : 400).json({ error: message })
+    }
+  })
+
+  app.post('/api/bitcoin/send/broadcast', guard, async (req, res) => {
+    const settings = readEsploraSettings()
+    if (!settings) {
+      res.json({ ok: false, code: 'not-configured', error: NOT_CONFIGURED_MSG })
+      return
+    }
+    try {
+      const broadcast = await broadcastSignedPsbt({
+        network: req.body?.network,
+        descriptor: req.body?.descriptor,
+        changeDescriptor: req.body?.changeDescriptor,
+        unsignedPsbtBase64: req.body?.unsignedPsbtBase64,
+        signedPsbtBase64: req.body?.signedPsbtBase64,
+        backendUrl: settings.url,
+        allowMainnetSend: settings.allowMainnetSend === true,
+        confirm: req.body?.confirm === true,
+      })
+      res.json({ ok: true, ...broadcast })
+    } catch (err) {
+      const message = String(err?.message ?? 'Could not broadcast that transaction.')
+      const status = isMainnetDisabledError(message)
+        ? 403
+        : message.startsWith('Could not broadcast the transaction through the Bitcoin backend.')
+          ? 502
+          : 400
+      res.status(status).json({ error: message })
     }
   })
 

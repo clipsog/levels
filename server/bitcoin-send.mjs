@@ -4,7 +4,7 @@
  * recipient scripts, fee rates, coin selection/coin control, fresh change and
  * PSBT construction. Errors never echo descriptors, addresses, amounts or PSBTs.
  */
-import { Address, Amount, EsploraClient, FeeRate, OutPoint, Recipient } from '@bitcoindevkit/bdk-wallet-node'
+import { Address, Amount, EsploraClient, FeeRate, OutPoint, Psbt, Recipient, SignOptions } from '@bitcoindevkit/bdk-wallet-node'
 import {
   NOT_CONFIGURED_MSG,
   assertNetwork,
@@ -281,5 +281,174 @@ export function buildSendPsbt({
   } finally {
     psbt?.free?.()
     wallet?.free?.()
+  }
+}
+
+
+const MAX_PSBT_CHARS = 2_000_000
+const SIGNED_MISMATCH_MSG = 'The signed PSBT does not match the reviewed transaction.'
+const SIGNED_UNREADABLE_MSG = 'Could not read the signed PSBT.'
+const SIGNED_UNSIGNED_MSG = 'The signed PSBT is not fully signed.'
+const BROADCAST_BACKEND_MSG =
+  'Could not broadcast the transaction through the Bitcoin backend. Check the Esplora URL and try again.'
+
+function parsePsbtText(raw, unreadableMessage) {
+  if (typeof raw !== 'string' || !raw.trim() || raw.length > MAX_PSBT_CHARS) {
+    throw new Error(unreadableMessage)
+  }
+  try {
+    return Psbt.from_string(raw.trim())
+  } catch {
+    throw new Error(unreadableMessage)
+  }
+}
+
+function bytesEqual(a, b) {
+  if (a.length !== b.length) return false
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) return false
+  }
+  return true
+}
+
+/**
+ * Internal verification: the signed PSBT must carry exactly the same unsigned
+ * transaction as the reviewed build, and BDK must be able to finalize it.
+ * Returns the finalized transaction for broadcast plus safe metadata.
+ */
+function verifySignedPsbtDetailed({
+  network = 'bitcoin',
+  descriptor,
+  changeDescriptor,
+  unsignedPsbtBase64,
+  signedPsbtBase64,
+  allowMainnetSend = false,
+} = {}) {
+  const net = assertNetwork(network)
+  assertMainnetSendAllowed(net, { allowMainnetSend })
+  const pair = resolveDescriptors({ descriptor, changeDescriptor, network: net })
+  let wallet = null
+  let unsignedPsbt = null
+  let signedPsbt = null
+  let tx = null
+  try {
+    wallet = openWallet({ pair, changesetJson: null })
+    unsignedPsbt = parsePsbtText(unsignedPsbtBase64, 'Could not read the expected unsigned PSBT.')
+    signedPsbt = parsePsbtText(signedPsbtBase64, SIGNED_UNREADABLE_MSG)
+
+    let sameUnsignedTx = false
+    try {
+      const expectedBytes = unsignedPsbt.unsigned_tx.to_bytes()
+      const signedBytes = signedPsbt.unsigned_tx.to_bytes()
+      sameUnsignedTx = bytesEqual(expectedBytes, signedBytes)
+      expectedBytes.fill(0)
+      signedBytes.fill(0)
+    } catch {
+      sameUnsignedTx = false
+    }
+    if (!sameUnsignedTx) throw new Error(SIGNED_MISMATCH_MSG)
+
+    let expectedTxid
+    try {
+      expectedTxid = unsignedPsbt.unsigned_tx.compute_txid().toString()
+    } catch {
+      throw new Error('Could not read the expected unsigned PSBT.')
+    }
+
+    let fullySigned = false
+    try {
+      const signOptions = new SignOptions()
+      signOptions.try_finalize = false
+      fullySigned = wallet.finalize_psbt(signedPsbt, signOptions) === true
+    } catch {
+      fullySigned = false
+    }
+    if (!fullySigned) throw new Error(SIGNED_UNSIGNED_MSG)
+
+    let feeSats = null
+    try {
+      const feeAmount = signedPsbt.fee_amount()
+      if (feeAmount) {
+        feeSats = Number(feeAmount.to_sat())
+        feeAmount.free?.()
+      }
+    } catch {
+      feeSats = null
+    }
+
+    try {
+      tx = signedPsbt.extract_tx()
+      signedPsbt = null
+    } catch {
+      throw new Error(SIGNED_UNSIGNED_MSG)
+    }
+    let txid
+    try {
+      txid = tx.compute_txid().toString()
+    } catch {
+      throw new Error(SIGNED_UNREADABLE_MSG)
+    }
+    if (txid !== expectedTxid) throw new Error(SIGNED_MISMATCH_MSG)
+    return { tx, result: { txid, feeSats, network: net } }
+  } catch (err) {
+    tx?.free?.()
+    throw err
+  } finally {
+    wallet?.free?.()
+    unsignedPsbt?.free?.()
+    signedPsbt?.free?.()
+  }
+}
+
+/** Verify an imported signed PSBT against the reviewed unsigned PSBT using BDK. Never broadcasts. */
+export function verifySignedPsbt(options = {}) {
+  const detailed = verifySignedPsbtDetailed(options)
+  detailed.tx?.free?.()
+  return detailed.result
+}
+
+/**
+ * Verify and broadcast a signed PSBT through the configured Esplora backend.
+ * Explicit confirmation is required before any network call; mainnet remains
+ * gated by allowMainnetSend.
+ */
+export async function broadcastSignedPsbt({
+  network = 'bitcoin',
+  descriptor,
+  changeDescriptor,
+  unsignedPsbtBase64,
+  signedPsbtBase64,
+  backendUrl,
+  allowMainnetSend = false,
+  confirm = false,
+} = {}) {
+  if (confirm !== true) {
+    throw new Error('Confirm broadcast before sending this transaction.')
+  }
+  if (!backendUrl) throw new Error(NOT_CONFIGURED_MSG)
+  const baseUrl = normalizeEsploraUrl(backendUrl)
+  if (!baseUrl) throw new Error(NOT_CONFIGURED_MSG)
+
+  const detailed = verifySignedPsbtDetailed({
+    network,
+    descriptor,
+    changeDescriptor,
+    unsignedPsbtBase64,
+    signedPsbtBase64,
+    allowMainnetSend,
+  })
+  const { tx, result } = detailed
+  let client = null
+  try {
+    client = new EsploraClient(baseUrl, 1)
+    try {
+      await client.broadcast(tx)
+    } catch {
+      throw new Error(BROADCAST_BACKEND_MSG)
+    }
+    return result
+  } finally {
+    tx?.free?.()
+    client?.free?.()
   }
 }

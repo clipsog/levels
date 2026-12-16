@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  autoLabelOutputs,
   exportBip329,
   findLabel,
   labelKey,
@@ -110,4 +111,34 @@ test('findLabel and UTXO coin lookup prioritize output over address over tx', ()
   assert.deepEqual(utxoLabels(labels, null), { output: null, address: null, tx: null })
   assert.equal(labelKey('tx', TX_A), `tx\u0000${TX_A}`)
   assert.equal(normalizeLabelRef('output', `${TX_A}:00`), `${TX_A}:0`)
+})
+
+
+test('autoLabelOutputs adds Sent/Change output labels for broadcast outputs without overwriting existing labels', () => {
+  const base = [{ type: 'output', ref: `${TX_A}:2`, label: 'Custom recipient' }]
+  const outputs = [
+    { vout: 0, role: 'recipient' },
+    { vout: 1, role: 'change' },
+    { vout: 2, role: 'recipient' },
+  ]
+  const labeled = autoLabelOutputs(base, TX_A.toUpperCase(), outputs)
+  assert.equal(base.length, 1)
+  assert.equal(labeled.length, 3)
+  assert.deepEqual(labeled.find((l) => l.type === 'output' && l.ref === `${TX_A}:0`), {
+    type: 'output',
+    ref: `${TX_A}:0`,
+    label: 'Sent',
+  })
+  assert.deepEqual(labeled.find((l) => l.type === 'output' && l.ref === `${TX_A}:1`), {
+    type: 'output',
+    ref: `${TX_A}:1`,
+    label: 'Change',
+  })
+  assert.deepEqual(labeled.find((l) => l.type === 'output' && l.ref === `${TX_A}:2`), {
+    type: 'output',
+    ref: `${TX_A}:2`,
+    label: 'Custom recipient',
+  })
+  assert.deepEqual(autoLabelOutputs([], 'not-a-txid', outputs), [])
+  assert.deepEqual(autoLabelOutputs([], TX_A, [{ vout: -1, role: 'change' }, { vout: 'x' }, null]), [])
 })

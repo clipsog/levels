@@ -4,7 +4,15 @@
  * Never logs descriptors, addresses, amounts or changesets.
  */
 import { uid } from './format'
-import type { BitcoinNetwork, BitcoinSnapshot, BitcoinWallet, Bip329Label } from './state'
+import type {
+  BitcoinBroadcast,
+  BitcoinBroadcastOutput,
+  BitcoinNetwork,
+  BitcoinSnapshot,
+  BitcoinWallet,
+  Bip329Label,
+} from './state'
+import { autoLabelOutputs } from './bitcoin-labels.mjs'
 import { commit, s } from './store'
 
 export type BitcoinSettings = {
@@ -60,6 +68,111 @@ export async function clearBitcoinSettings(): Promise<BitcoinSettingsResult> {
   const r = await api('DELETE', '/api/bitcoin/settings')
   if (r.status !== 200) return { error: String(r.data.error ?? 'Could not clear Bitcoin settings.') }
   return { settings: normalizeSettings(r.data) }
+}
+
+export type BitcoinSendOutput = {
+  vout: number
+  address: string | null
+  amountSats: number
+  role: 'recipient' | 'change'
+  scriptPubKeyHex?: string
+  keychain?: string | null
+  index?: number | null
+}
+
+export type BitcoinSendDraft = {
+  network: BitcoinNetwork
+  txid: string
+  psbtBase64: string
+  feeSats: number
+  feeRateSatVb: number
+  outputs: BitcoinSendOutput[]
+  changesetJson?: string | null
+}
+
+function findWallet(walletId: string): BitcoinWallet | undefined {
+  return s().bitcoin.wallets.find((w) => w.id === walletId)
+}
+
+export async function verifyBitcoinSignedSend(
+  walletId: string,
+  draft: Pick<BitcoinSendDraft, 'txid' | 'psbtBase64'>,
+  signedPsbtBase64: string,
+): Promise<{ txid?: string; feeSats?: number | null; error?: string }> {
+  const wallet = findWallet(walletId)
+  if (!wallet) return { error: 'That wallet is not in this vault.' }
+  if (!draft || typeof draft.psbtBase64 !== 'string' || !draft.psbtBase64 || typeof draft.txid !== 'string') {
+    return { error: 'Build the transaction again before verifying a signed PSBT.' }
+  }
+  const r = await api('POST', '/api/bitcoin/send/verify', {
+    network: wallet.network,
+    descriptor: wallet.externalDescriptor,
+    changeDescriptor: wallet.internalDescriptor,
+    unsignedPsbtBase64: draft.psbtBase64,
+    signedPsbtBase64,
+  })
+  if (r.status !== 200 || r.data.ok !== true || typeof r.data.txid !== 'string') {
+    return { error: String(r.data.error ?? 'Could not verify that signed PSBT.') }
+  }
+  if (r.data.txid !== draft.txid) {
+    return { error: 'The signed PSBT does not match the reviewed transaction.' }
+  }
+  return {
+    txid: r.data.txid,
+    feeSats: typeof r.data.feeSats === 'number' && Number.isFinite(r.data.feeSats) ? r.data.feeSats : null,
+  }
+}
+
+export async function broadcastBitcoinSend(
+  walletId: string,
+  draft: BitcoinSendDraft,
+  signedPsbtBase64: string,
+): Promise<{ txid?: string; error?: string }> {
+  const wallet = findWallet(walletId)
+  if (!wallet) return { error: 'That wallet is not in this vault.' }
+  if (!draft || typeof draft.txid !== 'string' || typeof draft.psbtBase64 !== 'string' || !Array.isArray(draft.outputs)) {
+    return { error: 'Build the transaction again before broadcasting.' }
+  }
+  const r = await api('POST', '/api/bitcoin/send/broadcast', {
+    network: wallet.network,
+    descriptor: wallet.externalDescriptor,
+    changeDescriptor: wallet.internalDescriptor,
+    unsignedPsbtBase64: draft.psbtBase64,
+    signedPsbtBase64,
+    confirm: true,
+  })
+  if (r.status !== 200 || r.data.ok !== true || typeof r.data.txid !== 'string') {
+    return { error: String(r.data.error ?? 'Could not broadcast that transaction.') }
+  }
+  if (r.data.txid !== draft.txid) {
+    return { error: 'The broadcast transaction did not match the reviewed transaction.' }
+  }
+  const txid = r.data.txid
+  const outputs: BitcoinBroadcastOutput[] = draft.outputs
+    .filter((o) => o && Number.isSafeInteger(o.vout) && o.vout >= 0)
+    .map((o) => ({
+      vout: o.vout,
+      address: typeof o.address === 'string' ? o.address : null,
+      amountSats: Number.isFinite(o.amountSats) ? Math.round(o.amountSats) : 0,
+      role: o.role === 'change' ? 'change' : 'recipient',
+    }))
+  const feeSats =
+    typeof r.data.feeSats === 'number' && Number.isFinite(r.data.feeSats)
+      ? Math.round(r.data.feeSats)
+      : Number.isFinite(draft.feeSats)
+        ? Math.round(draft.feeSats)
+        : 0
+  const broadcast: BitcoinBroadcast = {
+    txid,
+    broadcastAt: new Date().toISOString(),
+    feeSats,
+    feeRateSatVb: typeof draft.feeRateSatVb === 'number' && Number.isFinite(draft.feeRateSatVb) ? draft.feeRateSatVb : null,
+    outputs,
+  }
+  wallet.broadcasts = [broadcast, ...(wallet.broadcasts ?? []).filter((b) => b.txid !== txid)]
+  wallet.labels = autoLabelOutputs(wallet.labels, txid, outputs)
+  commit()
+  return { txid }
 }
 
 function normalizeSettings(raw: Record<string, unknown>): BitcoinSettings {
