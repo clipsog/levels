@@ -1,10 +1,11 @@
 /**
  * Plaid provider for the local bank sync (scripts/bank-sync/providers/plaid.mjs).
  * API-driven — no browser scraping. Uses the Plaid API (link/token/create,
- * item/public_token/exchange, accounts/get, transactions/sync) with credentials
+ * item/public_token/exchange, accounts/get, transactions/sync,
+ * investments/holdings/get, investments/transactions/get) with credentials
  * and per-item access tokens stored in the macOS Keychain (service 'levels-plaid').
  * Environment defaults to Sandbox (PLAID_ENV). Never logs balances, account
- * numbers or credentials. Counts only.
+ * numbers, positions or credentials. Counts only.
  *
  * Multi-item: one access token per Plaid item_id, stored under
  * 'access_token:<item_id>' with an index 'access_token:index'. Backward
@@ -18,6 +19,8 @@
  *
  * Item errors: ITEM_LOGIN_REQUIRED / ITEM_NOT_FOUND from the Plaid API mean the
  * access token needs re-auth — the caller surfaces a "connect again" state.
+ * PRODUCTS_NOT_SUPPORTED / ADDITIONAL_CONSENT_REQUIRED on investments endpoints
+ * are surfaced per item so the rest of the link still completes.
  */
 import fs from 'node:fs'
 import path from 'path'
@@ -152,6 +155,66 @@ function normalizePlaidTransaction(tx, accountId) {
   })
 }
 
+/** Normalize a Plaid holding into the canonical holding shape (matches LinkedHolding in src/linked.ts). */
+function normalizePlaidHolding(holding, securitiesById, accountId) {
+  const securityId = holding.security_id
+  const sec = securitiesById.get(securityId) ?? {}
+  const quantity = Number(holding.quantity ?? 0)
+  const price = typeof holding.institution_price === 'number' ? holding.institution_price : null
+  const marketValue = typeof holding.institution_value === 'number' ? holding.institution_value : null
+  const costBasis = typeof holding.cost_basis === 'number' ? holding.cost_basis : null
+  const ticker = String(sec.ticker_symbol ?? '').trim() || null
+  const name = String(sec.name ?? holding.name ?? '').trim() || 'Security'
+  const type = String(sec.type ?? '').trim() || null
+  return {
+    id: `plaid:${sha256Hex([accountId, securityId].join('|')).slice(0, 16)}`,
+    accountId,
+    securityId,
+    ticker,
+    name,
+    type,
+    qty: quantity,
+    cost: costBasis,
+    price,
+    value: marketValue,
+    currency: String(holding.iso_currency_code ?? 'CAD').toUpperCase(),
+  }
+}
+
+/** Normalize a Plaid investment transaction into the canonical model. */
+function normalizePlaidInvestmentTransaction(tx, accountId) {
+  const date = String(tx.date ?? '')
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return null
+  const amountCents = toCents(tx.amount)
+  if (amountCents === null) return null
+  // Plaid investment amounts: buys/fees are positive money out, sells/dividends
+  // are positive money in depending on type. Canonical: negative = money out.
+  let signedCents = -amountCents
+  const t = String(tx.type ?? '').toLowerCase()
+  if (/sell|dividend|interest|transfer_credit|credit/i.test(t)) signedCents = Math.abs(signedCents)
+  if (/buy|fee|transfer_debit|debit|transfer/i.test(t) && !/sell|dividend|interest|credit/i.test(t)) signedCents = -Math.abs(signedCents)
+  const description = String(tx.name ?? '').trim().replace(/\s+/g, ' ') || (tx.security_id ? `Investment ${tx.security_id}` : 'Investment transaction')
+  if (!description) return null
+  const cat = Array.isArray(tx.category) && tx.category.length ? tx.category : []
+  const category = {
+    primary: cat[0] || 'UNKNOWN',
+    detailed: (cat.length > 1 && cat[1] ? String(cat[1]) : description).slice(0, 80),
+    confidence: cat.length ? 'medium' : 'low',
+  }
+  return makeTransaction({
+    source: BANK,
+    accountId,
+    date,
+    amountCents: signedCents,
+    currency: String(tx.iso_currency_code ?? 'CAD').toUpperCase(),
+    rawDescription: description,
+    merchant: description,
+    category,
+    pending: false,
+    sourceTxId: tx.investment_transaction_id ?? null,
+  })
+}
+
 /** Read the persisted sync cursor for an item. */
 function readCursor(itemId) {
   const file = itemId ? cursorFileFor(itemId) : LEGACY_CURSOR_FILE
@@ -228,8 +291,67 @@ async function syncAllTransactions(accessToken, itemId, { fetchImpl = fetch } = 
   return { accessToken, itemId, transactions: byAccount, added: allAdded, modified: allModified, removed: allRemoved, transactionsError }
 }
 
+/** Read holdings via /investments/holdings/get for one item. */
+async function readHoldings(accessToken, itemId, { fetchImpl = fetch } = {}) {
+  try {
+    const data = await plaidApi('/investments/holdings/get', { access_token: accessToken }, { fetchImpl })
+    const securitiesById = new Map()
+    for (const sec of data.securities ?? []) {
+      securitiesById.set(sec.security_id, sec)
+    }
+    const holdings = []
+    for (const h of data.holdings ?? []) {
+      holdings.push(normalizePlaidHolding(h, securitiesById, plaidAccountId(h.account_id)))
+    }
+    return { holdings, holdingsError: null }
+  } catch (err) {
+    // ITEM_LOGIN_REQUIRED still needs re-auth — propagate.
+    if (err.code === 'ITEM_LOGIN_REQUIRED' || err.code === 'ITEM_NOT_FOUND' || err.messageFromPlaid === 'ITEM_LOGIN_REQUIRED') throw err
+    // PRODUCTS_NOT_SUPPORTED / ADDITIONAL_CONSENT_REQUIRED -> item lacks investments consent.
+    return { holdings: [], holdingsError: err }
+  }
+}
+
+/** Read investment transactions via /investments/transactions/get for one item.
+ * Last 24 months, paginated. */
+async function readInvestmentTransactions(accessToken, itemId, { fetchImpl = fetch } = {}) {
+  const to = new Date()
+  const from = new Date(to)
+  from.setMonth(from.getMonth() - 24)
+  const iso = (d) => d.toISOString().slice(0, 10)
+  const allTx = []
+  let error = null
+  let offset = 0
+  const count = 500
+  for (let page = 0; page < 25; page++) {
+    let data
+    try {
+      data = await plaidApi('/investments/transactions/get', {
+        access_token: accessToken,
+        start_date: iso(from),
+        end_date: iso(to),
+        count,
+        offset,
+      }, { fetchImpl })
+    } catch (err) {
+      if (err.code === 'ITEM_LOGIN_REQUIRED' || err.code === 'ITEM_NOT_FOUND' || err.messageFromPlaid === 'ITEM_LOGIN_REQUIRED') throw err
+      error = err
+      break
+    }
+    for (const tx of data.investment_transactions ?? []) {
+      const normalized = normalizePlaidInvestmentTransaction(tx, plaidAccountId(tx.account_id))
+      if (normalized) allTx.push(normalized)
+    }
+    offset += data.investment_transactions?.length ?? 0
+    if (offset >= data.total_investment_transactions) break
+  }
+  return { transactions: allTx, investmentTransactionsError: error }
+}
+
 // Per-run cache: sync once per item, reuse for every account in the same run.
 let syncCache = null
+let holdingsCache = null
+let investmentTxCache = null
 
 export async function isLoggedIn(_page) {
   return await hasPlaidAccessToken()
@@ -284,6 +406,8 @@ export async function listAccounts(_page, { fetchImpl = fetch } = {}) {
   }
 
   syncCache = null // fresh run: sync transactions on first readTransactions call
+  holdingsCache = null
+  investmentTxCache = null
   return { accounts, txOnly, skipped: 0 }
 }
 
@@ -329,6 +453,40 @@ export async function readTransactions(_page, account, { since } = {}, { fetchIm
   return { transactions: filtered, removed: allRemoved, modified: allModified, skipped: 0, transactionsError }
 }
 
+/** Read holdings for all items, grouped by canonical account id. */
+export async function readHoldingsForAll({ fetchImpl = fetch } = {}) {
+  const resolved = await resolveAccessTokens()
+  if (resolved.mode === 'none') return { holdings: [], itemsWithError: [] }
+
+  const holdings = []
+  const itemsWithError = []
+  for (const [itemId, accessToken] of Object.entries(resolved.tokens)) {
+    if (!holdingsCache || holdingsCache.accessToken !== accessToken || holdingsCache.itemId !== itemId) {
+      holdingsCache = await readHoldings(accessToken, itemId, { fetchImpl })
+    }
+    holdings.push(...holdingsCache.holdings)
+    if (holdingsCache.holdingsError) itemsWithError.push({ itemId, error: holdingsCache.holdingsError })
+  }
+  return { holdings, itemsWithError }
+}
+
+/** Read investment transactions for all items. */
+export async function readInvestmentTransactionsForAll({ fetchImpl = fetch } = {}) {
+  const resolved = await resolveAccessTokens()
+  if (resolved.mode === 'none') return { transactions: [], itemsWithError: [] }
+
+  const transactions = []
+  const itemsWithError = []
+  for (const [itemId, accessToken] of Object.entries(resolved.tokens)) {
+    if (!investmentTxCache || investmentTxCache.accessToken !== accessToken || investmentTxCache.itemId !== itemId) {
+      investmentTxCache = await readInvestmentTransactions(accessToken, itemId, { fetchImpl })
+    }
+    transactions.push(...investmentTxCache.transactions)
+    if (investmentTxCache.investmentTransactionsError) itemsWithError.push({ itemId, error: investmentTxCache.investmentTransactionsError })
+  }
+  return { transactions, itemsWithError }
+}
+
 export function dedupeTransactions(txs) {
   return dedupeById(txs)
 }
@@ -357,7 +515,7 @@ function institutionNameFor(stored) {
   return stored && stored.institution ? stored.institution : 'Plaid'
 }
 
-export function buildPayload({ accounts, transactions, windowFrom, windowTo, removedTransactionIds = [], syncedAt = new Date().toISOString() }) {
+export function buildPayload({ accounts, transactions, windowFrom, windowTo, holdings = [], investmentTransactions = [], removedTransactionIds = [], syncedAt = new Date().toISOString() }) {
   return {
     format: 'levels-linked-v1',
     source: SOURCE,
@@ -367,8 +525,8 @@ export function buildPayload({ accounts, transactions, windowFrom, windowTo, rem
     windowTo,
     institutions: [{ id: 'plaid', institutionId: 'plaid', name: 'Plaid', status: 'ok', updatedAt: syncedAt }],
     accounts,
-    holdings: [],
-    investmentTransactions: [],
+    holdings,
+    investmentTransactions,
     transactions,
     ...(removedTransactionIds.length ? { removedTransactionIds } : {}),
   }
@@ -389,6 +547,10 @@ export async function createLinkToken({ itemId, fetchImpl = fetch } = {}) {
     client_name: 'Levels',
     user: { client_user_id: 'levels-user' },
     products: ['transactions'],
+    // Investments consent is requested but not required: banks that lack
+    // investments still link fine; items that support it can be re-consented
+    // via update-mode Link if holdings/transactions come back empty.
+    additional_consented_products: ['investments'],
     country_codes: ['US', 'CA'],
     language: 'en',
   }
@@ -466,6 +628,8 @@ export const provider = {
   listAccounts,
   readBalance,
   readTransactions,
+  readHoldings: readHoldingsForAll,
+  readInvestmentTransactions: readInvestmentTransactionsForAll,
   dedupeTransactions,
   withLastKnownBalances,
   buildPayload,
@@ -473,7 +637,9 @@ export const provider = {
 
 export default provider
 
-/** Test-only: reset the per-run sync cache so each test starts fresh. */
+/** Test-only: reset the per-run sync caches so each test starts fresh. */
 export function __resetSyncCache() {
   syncCache = null
+  holdingsCache = null
+  investmentTxCache = null
 }

@@ -17,6 +17,7 @@ import {
   isLoggedIn, ensureLogin, listAccounts, readTransactions, dedupeTransactions,
   withLastKnownBalances, buildPayload, createLinkToken, exchangePublicToken,
   removeItem, status as plaidStatus,
+  readHoldingsForAll, readInvestmentTransactionsForAll,
 } from '../scripts/bank-sync/providers/plaid.mjs'
 import { getProvider, safeBankId } from '../scripts/bank-sync/providers/index.mjs'
 import { loadState, saveState } from './storage.mjs'
@@ -71,12 +72,31 @@ async function runSync({ port }) {
   const modifiedTxs = allModified
   const { list: txs } = dedupeTransactions([...allTxs, ...modifiedTxs])
 
+  // Holdings + investment transactions for investment accounts (Plaid investments product).
+  let holdings = []
+  let investmentTransactions = []
+  let investmentItemsWithError = []
+  try {
+    const holdingsResult = await readHoldingsForAll()
+    holdings = holdingsResult.holdings
+    investmentItemsWithError = holdingsResult.itemsWithError
+  } catch {
+    /* holdings read failed entirely — continue with empty holdings */
+  }
+  try {
+    const invTxResult = await readInvestmentTransactionsForAll()
+    investmentTransactions = invTxResult.transactions
+    investmentItemsWithError = [...investmentItemsWithError, ...invTxResult.itemsWithError]
+  } catch {
+    /* investment transactions read failed entirely — continue with empty */
+  }
+
   const stored = await loadState(`${PROFILE_KEY}:linked`)
   const storedIds = new Set((stored?.transactions ?? []).map((t) => t.id))
   const wouldAdd = txs.filter((t) => !storedIds.has(t.id)).length
 
   const { accounts: payloadAccounts, carried, omitted } = withLastKnownBalances(accounts, txOnly, stored?.accounts ?? [])
-  const payload = buildPayload({ accounts: payloadAccounts, transactions: txs, windowFrom, windowTo, removedTransactionIds: removedIds })
+  const payload = buildPayload({ accounts: payloadAccounts, transactions: txs, windowFrom, windowTo, holdings, investmentTransactions, removedTransactionIds: removedIds })
 
   const res2 = await fetch(`http://127.0.0.1:${port}/api/bank-sync`, {
     method: 'POST',
@@ -94,6 +114,9 @@ async function runSync({ port }) {
     transactionsAdded: out.transactionsAdded,
     transactionsStored: out.transactionsStored,
     removedTransactions: removedIds.length,
+    holdingsReceived: holdings.length,
+    investmentTransactionsReceived: investmentTransactions.length,
+    investmentItemsWithError: investmentItemsWithError.map((i) => i.itemId),
     carriedBalances: carried,
     omittedAccounts: omitted,
     wouldAdd,

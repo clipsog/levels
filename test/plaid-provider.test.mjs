@@ -7,6 +7,7 @@ import {
   dedupeTransactions, withLastKnownBalances, buildPayload,
   createLinkToken, exchangePublicToken, removeItem, status as plaidStatus,
   provider, __resetSyncCache,
+  readHoldingsForAll, readInvestmentTransactionsForAll,
 } from '../scripts/bank-sync/providers/plaid.mjs'
 import { __setSpawnFn, __resetSpawnFn } from '../scripts/bank-sync/keychain-plaid.mjs'
 
@@ -425,4 +426,182 @@ test('buildPayload includes removedTransactionIds when non-empty', () => {
 test('buildPayload omits removedTransactionIds when empty', () => {
   const p = buildPayload({ accounts: [], transactions: [], windowFrom: '2026-09-01', windowTo: '2026-12-01', removedTransactionIds: [] })
   assert.equal(p.removedTransactionIds, undefined)
+})
+
+/* ---------- investments: holdings ---------- */
+
+test('normalizePlaidHolding via readHoldings: ticker, name, qty, price, value, cost, currency', async () => {
+  clearCursorFiles()
+  __resetSyncCache()
+  mockKeychain(true, true)
+  const fetchImpl = async (url, opts) => {
+    const body = JSON.parse(opts.body)
+    if (url.endsWith('/accounts/get')) {
+      return { ok: true, json: async () => ({ institution: { name: 'Wealthsimple' }, accounts: [{ account_id: 'A1', name: 'TFSA', balances: { current: 5000, iso_currency_code: 'CAD' } }] }) }
+    }
+    // investments/holdings/get
+    return {
+      ok: true,
+      json: async () => ({
+        securities: [{ security_id: 'S1', ticker_symbol: 'SHOP', name: 'Shopify Inc.', type: 'equity', close_price: 75.50, close_price_as_of: '2026-12-01' }],
+        holdings: [{
+          account_id: 'A1', security_id: 'S1', institution_value: 755.00, institution_price: 75.50, institution_price_as_of: '2026-12-01',
+          quantity: 10, cost_basis: 700.00, iso_currency_code: 'CAD',
+        }],
+      }),
+    }
+  }
+  const result = await readHoldingsForAll({ fetchImpl })
+  __resetSpawnFn()
+  assert.equal(result.holdings.length, 1)
+  assert.equal(result.holdings[0].accountId, 'plaid:16a36e86f6fed5d4') // sha256('A1')
+  assert.equal(result.holdings[0].ticker, 'SHOP')
+  assert.equal(result.holdings[0].name, 'Shopify Inc.')
+  assert.equal(result.holdings[0].type, 'equity')
+  assert.equal(result.holdings[0].qty, 10)
+  assert.equal(result.holdings[0].price, 75.50)
+  assert.equal(result.holdings[0].value, 755.00)
+  assert.equal(result.holdings[0].cost, 700.00)
+  assert.equal(result.holdings[0].currency, 'CAD')
+})
+
+test('readHoldings returns empty holdings and error when PRODUCTS_NOT_SUPPORTED', async () => {
+  clearCursorFiles()
+  __resetSyncCache()
+  mockKeychain(true, true)
+  const fetchImpl = async (url) => {
+    if (url.endsWith('/accounts/get')) {
+      return { ok: true, json: async () => ({ institution: { name: 'Bank' }, accounts: [{ account_id: 'A1', name: 'Chequing', balances: { current: 100, iso_currency_code: 'CAD' } }] }) }
+    }
+    const res = new Response(JSON.stringify({ error_code: 'PRODUCTS_NOT_SUPPORTED', error_message: 'investments product not supported for this item' }), { status: 400 })
+    return res
+  }
+  const result = await readHoldingsForAll({ fetchImpl })
+  __resetSpawnFn()
+  assert.equal(result.holdings.length, 0)
+  assert.equal(result.itemsWithError.length, 1)
+  assert.equal(result.itemsWithError[0].error.code, 'PRODUCTS_NOT_SUPPORTED')
+})
+
+test('readHoldings propagates ITEM_LOGIN_REQUIRED', async () => {
+  clearCursorFiles()
+  __resetSyncCache()
+  mockKeychain(true, true)
+  const fetchImpl = async () => {
+    const res = new Response(JSON.stringify({ error_code: 'ITEM_LOGIN_REQUIRED', error_message: 'login required' }), { status: 400 })
+    return res
+  }
+  let threw = false
+  try { await readHoldingsForAll({ fetchImpl }) } catch (e) { threw = true; assert.equal(e.code, 'ITEM_LOGIN_REQUIRED') }
+  assert.equal(threw, true)
+  __resetSpawnFn()
+})
+
+/* ---------- investments: investment transactions ---------- */
+
+test('normalizePlaidInvestmentTransaction via readInvestmentTransactionsForAll: buy/sell/dividend/fee signs', async () => {
+  clearCursorFiles()
+  __resetSyncCache()
+  mockKeychain(true, true)
+  let callCount = 0
+  const fetchImpl = async (url, opts) => {
+    callCount++
+    const body = JSON.parse(opts.body)
+    if (url.endsWith('/accounts/get')) {
+      return { ok: true, json: async () => ({ institution: { name: 'B' }, accounts: [{ account_id: 'A1', name: 'Brokerage', balances: { current: 10, iso_currency_code: 'CAD' } }] }) }
+    }
+    // investments/transactions/get
+    return {
+      ok: true,
+      json: async () => ({
+        investment_transactions: [
+          { investment_transaction_id: 'it1', account_id: 'A1', date: '2026-11-01', name: 'Buy SHOP', amount: 100.00, iso_currency_code: 'CAD', type: 'buy' },
+          { investment_transaction_id: 'it2', account_id: 'A1', date: '2026-11-02', name: 'Sell SHOP', amount: 120.00, iso_currency_code: 'CAD', type: 'sell' },
+          { investment_transaction_id: 'it3', account_id: 'A1', date: '2026-11-03', name: 'Dividend', amount: 5.00, iso_currency_code: 'CAD', type: 'dividend' },
+          { investment_transaction_id: 'it4', account_id: 'A1', date: '2026-11-04', name: 'Fee', amount: 1.99, iso_currency_code: 'CAD', type: 'fee' },
+        ],
+        total_investment_transactions: 4,
+      }),
+    }
+  }
+  const result = await readInvestmentTransactionsForAll({ fetchImpl })
+  __resetSpawnFn()
+  assert.equal(result.transactions.length, 4)
+  // Plaid: buy/fee positive = money out -> canonical negative; sell/dividend positive = money in -> canonical positive
+  assert.equal(result.transactions[0].amountCents, -10000) // buy 100.00
+  assert.equal(result.transactions[1].amountCents, 12000) // sell 120.00
+  assert.equal(result.transactions[2].amountCents, 500) // dividend 5.00
+  assert.equal(result.transactions[3].amountCents, -199) // fee 1.99
+  assert.equal(callCount, 1) // single page, all 4 fit
+})
+
+test('readInvestmentTransactionsForAll paginates until total reached', async () => {
+  clearCursorFiles()
+  __resetSyncCache()
+  mockKeychain(true, true)
+  let pages = 0
+  const fetchImpl = async (url, opts) => {
+    const body = JSON.parse(opts.body)
+    if (url.endsWith('/accounts/get')) {
+      return { ok: true, json: async () => ({ institution: { name: 'B' }, accounts: [{ account_id: 'A1', name: 'Brokerage', balances: { current: 10, iso_currency_code: 'CAD' } }] }) }
+    }
+    pages++
+    const offset = body.offset ?? 0
+    if (pages === 1) {
+      return { ok: true, json: async () => ({ investment_transactions: [{ investment_transaction_id: 'it1', account_id: 'A1', date: '2026-11-01', name: 'Buy', amount: 10.00, iso_currency_code: 'CAD', type: 'buy' }], total_investment_transactions: 2 }) }
+    }
+    return { ok: true, json: async () => ({ investment_transactions: [{ investment_transaction_id: 'it2', account_id: 'A1', date: '2026-11-02', name: 'Sell', amount: 12.00, iso_currency_code: 'CAD', type: 'sell' }], total_investment_transactions: 2 }) }
+  }
+  const result = await readInvestmentTransactionsForAll({ fetchImpl })
+  __resetSpawnFn()
+  assert.equal(result.transactions.length, 2)
+  assert.equal(pages, 2)
+})
+
+test('readInvestmentTransactionsForAll returns empty and error when PRODUCTS_NOT_SUPPORTED', async () => {
+  clearCursorFiles()
+  __resetSyncCache()
+  mockKeychain(true, true)
+  const fetchImpl = async (url) => {
+    if (url.endsWith('/accounts/get')) {
+      return { ok: true, json: async () => ({ institution: { name: 'B' }, accounts: [{ account_id: 'A1', name: 'Chequing', balances: { current: 100, iso_currency_code: 'CAD' } }] }) }
+    }
+    const res = new Response(JSON.stringify({ error_code: 'PRODUCTS_NOT_SUPPORTED', error_message: 'investments product not supported' }), { status: 400 })
+    return res
+  }
+  const result = await readInvestmentTransactionsForAll({ fetchImpl })
+  __resetSpawnFn()
+  assert.equal(result.transactions.length, 0)
+  assert.equal(result.itemsWithError.length, 1)
+  assert.equal(result.itemsWithError[0].error.code, 'PRODUCTS_NOT_SUPPORTED')
+})
+
+/* ---------- investments: buildPayload with holdings + investmentTransactions ---------- */
+
+test('buildPayload includes holdings and investmentTransactions', () => {
+  const h = [{ id: 'h1', accountId: 'plaid:a', ticker: 'SHOP', name: 'Shopify', type: 'equity', qty: 10, cost: 700, price: 75.5, value: 755, currency: 'CAD' }]
+  const it = [{ id: 'it1', accountId: 'plaid:a', date: '2026-11-01', amountCents: -10000, currency: 'CAD', rawDescription: 'Buy SHOP', merchant: 'Buy SHOP', category: { primary: 'UNKNOWN', detailed: 'Buy SHOP', confidence: 'low' }, source: 'plaid', sourceTxId: null, class: 'investment', amount: -100, direction: 'debit', name: 'Buy SHOP', description: 'Buy SHOP', pending: false }]
+  const p = buildPayload({ accounts: [], transactions: [], windowFrom: '2026-09-01', windowTo: '2026-12-01', holdings: h, investmentTransactions: it })
+  assert.equal(p.holdings.length, 1)
+  assert.equal(p.holdings[0].ticker, 'SHOP')
+  assert.equal(p.investmentTransactions.length, 1)
+  assert.equal(p.investmentTransactions[0].amountCents, -10000)
+})
+
+/* ---------- investments: link token requests investments consent ---------- */
+
+test('createLinkToken requests additional_consented_products investments', async () => {
+  mockKeychain(true, false)
+  const sent = {}
+  const fetchImpl = async (url, opts) => {
+    sent.url = url
+    sent.body = JSON.parse(opts.body)
+    return { ok: true, json: async () => ({ link_token: 'link-sandbox-token' }) }
+  }
+  const out = await createLinkToken({ fetchImpl })
+  __resetSpawnFn()
+  assert.equal(out.link_token, 'link-sandbox-token')
+  assert.ok(Array.isArray(sent.body.additional_consented_products))
+  assert.ok(sent.body.additional_consented_products.includes('investments'))
+  assert.equal(sent.body.products[0], 'transactions')
 })

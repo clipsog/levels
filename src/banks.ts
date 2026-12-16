@@ -130,6 +130,9 @@ export type PlaidSyncResult = {
   transactionsAdded: number
   transactionsStored: number
   removedTransactions: number
+  holdingsReceived: number
+  investmentTransactionsReceived: number
+  investmentItemsWithError: string[]
   carriedBalances: string[]
   omittedAccounts: string[]
   wouldAdd: number

@@ -437,6 +437,62 @@ export function ConnectedBanks({ onConnect }: { onConnect: () => void }) {
                         </span>
                       </li>
                     ))}
+                    {/* Investment positions and recent activity for investment accounts */}
+                    {accounts.filter((a) => a.class === 'investment').map((a) => {
+                      const positions = (l?.holdings ?? []).filter((h) => h.accountId === a.id)
+                      const activity = (l?.transactions ?? []).filter((t) => t.accountId === a.id).sort((x, y) => (x.date < y.date ? 1 : x.date > y.date ? -1 : 0)).slice(0, 5)
+                      const totalValue = positions.reduce((sum, p) => sum + (p.value ?? 0), 0)
+                      const totalCost = positions.reduce((sum, p) => sum + (p.cost ?? 0), 0)
+                      return (
+                        <div key={a.id} className="ml-11 mt-2 border border-white/[0.07] rounded-lg p-3 bg-[#16171a]/50">
+                          <div className="flex items-center justify-between mb-2">
+                            <span className="text-xs font-medium text-foreground">{a.name} — positions</span>
+                            <span className={`text-xs font-medium num ${totalValue >= (totalCost || 0) ? 'text-[#3ddc7a]' : 'text-[#f07a6a]'}`}>
+                              {money(totalValue)} {totalCost ? `(${((totalValue - totalCost) / totalCost) * 100 >= 0 ? '+' : ''}${((totalValue - totalCost) / totalCost) * 100}%)` : ''}
+                            </span>
+                          </div>
+                          <ul className="grid gap-1 mb-3">
+                            {positions.length > 0 ? (
+                              positions.map((p) => (
+                                <li key={p.id} className="flex items-center justify-between gap-2 text-xs">
+                                  <div className="min-w-0 flex-1">
+                                    <span className="text-white/80 truncate">{p.ticker ?? p.name}</span>
+                                    <span className="text-xs text-muted-foreground truncate">{p.name}</span>
+                                  </div>
+                                  <div className="flex items-center gap-2">
+                                    <span className="text-xs text-muted-foreground num">{p.qty?.toFixed(4) ?? '—'} @ {money(p.price ?? 0)}</span>
+                                    <span className={`text-xs font-medium num ${p.value && p.cost && p.value >= p.cost ? 'text-[#3ddc7a]' : 'text-[#f07a6a]'}`}>
+                                      {money(p.value ?? 0)}
+                                    </span>
+                                  </div>
+                                </li>
+                              ))
+                            ) : (
+                              <li className="text-xs text-muted-foreground">No positions yet.</li>
+                            )}
+                          </ul>
+                          {activity.length > 0 && (
+                            <>
+                              <div className="text-xs font-medium text-foreground mb-1">Recent activity</div>
+                              <ul className="grid gap-1">
+                                {activity.map((t) => (
+                                  <li key={t.id} className="flex items-center justify-between gap-2 text-xs">
+                                    <span className="text-xs text-white/75 truncate">{t.date}</span>
+                                    <span className="text-xs text-white/80 truncate">{t.merchant || t.name}</span>
+                                    <span className={`text-xs font-medium num ${t.amount < 0 ? 'text-[#f07a6a]' : 'text-[#3ddc7a]'}`}>
+                                      {t.amount < 0 ? '−' : '+'}{money(Math.abs(t.amount))}
+                                    </span>
+                                  </li>
+                                ))}
+                              </ul>
+                            </>
+                          )}
+                          {activity.length === 0 && positions.length > 0 && (
+                            <p className="text-xs text-muted-foreground">No recent investment activity.</p>
+                          )}
+                        </div>
+                      )
+                    })}
                   </ul>
                 )}
               </li>
