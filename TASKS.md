@@ -54,7 +54,7 @@ Active milestone: Bitcoin self-custody, Phase 1 (watch-only) — see **Self-cust
 
 ### Phase 1 checklist (watch-only)
 
-- [ ] Step 1: BDK Node module — accept public descriptor/xpub/zpub, reject private keys/seeds, derive next receive address, sync via Esplora, flag reused addresses; tests with public vectors + mocked Esplora
+- [x] Step 1: BDK Node module — accept public descriptor/xpub/zpub, reject private keys/seeds, derive next receive address, sync via Esplora, flag reused addresses; tests with public vectors + mocked Esplora
 - [ ] Step 2: Server Bitcoin settings + guarded `/api/bitcoin/*` routes; no default backend URL; listed in `/api/network` only once configured
 - [ ] Step 3: Encrypted vault model v5 with `bitcoin` wallets/snapshots; v4 migration; tests
 - [ ] Step 4: BIP-329 label parse/import/export + UTXO coin label lookup; tests

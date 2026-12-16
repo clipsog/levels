@@ -30,9 +30,11 @@
     "db:link-assets": "node scripts/link-levels-assets.mjs"
   },
   "dependencies": {
+    "@bitcoindevkit/bdk-wallet-node": "^0.4.0",
     "@paper-design/shaders-react": "^0.0.84",
     "@radix-ui/react-dialog": "^1.3.3",
     "@radix-ui/react-slot": "^1.5.2",
+    "@scure/base": "^2.5.1",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "express": "^5.1.0",
