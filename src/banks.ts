@@ -129,9 +129,17 @@ export type PlaidSyncResult = {
   transactionsReceived: number
   transactionsAdded: number
   transactionsStored: number
+  removedTransactions: number
   carriedBalances: string[]
   omittedAccounts: string[]
   wouldAdd: number
+}
+
+/** Auto-resync setting. */
+export type PlaidAutosync = {
+  ok: boolean
+  enabled: boolean
+  intervalMs: number
 }
 
 /** Check whether Plaid is configured (client_id/secret in Keychain) and connected (access token stored). */
@@ -156,6 +164,18 @@ export async function exchangePlaidPublicToken(publicToken: string): Promise<Pla
 export async function syncPlaid(): Promise<PlaidSyncResult | null> {
   const r = await call('POST', '/api/plaid/sync')
   return r.status === 200 ? (r.data as PlaidSyncResult) : null
+}
+
+/** Get the current auto-resync setting. */
+export async function fetchPlaidAutosync(): Promise<PlaidAutosync | null> {
+  const r = await call('GET', '/api/plaid/autosync')
+  return r.status === 200 ? (r.data as PlaidAutosync) : null
+}
+
+/** Enable or disable auto-resync. */
+export async function setPlaidAutosync(enabled: boolean): Promise<PlaidAutosync | null> {
+  const r = await call('POST', '/api/plaid/autosync', { enabled })
+  return r.status === 200 ? (r.data as PlaidAutosync) : null
 }
 
 /** Disconnect Plaid: remove the item (or one item_id) and clear the access token. */

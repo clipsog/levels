@@ -9,9 +9,10 @@ import { connectedBankIds } from '../scripts/bank-sync/providers/index.mjs'
 
 const acct = (id, inst, balance = 10) => ({ id, institution: inst, institutionId: inst, name: id, class: 'cash', type: 'depository', subtype: 'checking', mask: '', currency: 'CAD', balance, available: null, limitEstimate: null, apr: null, nextPaymentDue: null, minimumPayment: null })
 const tx = (id, accountId, date, pending = false) => ({ id, accountId, class: 'cash', date, amount: 5, direction: 'out', name: id, merchant: id, description: id, pending, category: { primary: 'x', detailed: 'x', confidence: 'low' } })
-const payload = (inst, accounts, transactions, scope = 'institution') => ({
+const payload = (inst, accounts, transactions, scope = 'institution', removedTransactionIds = []) => ({
   format: 'levels-linked-v1', source: `test ${inst}`, scope, syncedAt: '2026-12-08T12:00:00.000Z', windowFrom: '2026-09-09', windowTo: '2026-12-08',
   institutions: [{ id: inst, institutionId: inst, name: inst, status: 'ok', updatedAt: '2026-12-08T12:00:00.000Z' }], accounts, holdings: [], investmentTransactions: [], transactions,
+  ...(removedTransactionIds.length ? { removedTransactionIds } : {}),
 })
 
 test('per-bank sync keeps the other banks and only replaces its own accounts', () => {
@@ -47,6 +48,14 @@ test('removeInstitution drops one bank and its transactions only', () => {
   assert.deepEqual(r.linked.accounts.map((a) => a.id), ['k1'])
   assert.deepEqual(r.linked.transactions.map((t) => t.id), ['kt1'])
   assert.deepEqual(r.linked.institutions.map((i) => i.id), ['koho'])
+})
+
+test('mergeLinked removes transactions listed in removedTransactionIds', () => {
+  let s = mergeLinked(null, payload('plaid', [acct('p1', 'plaid', 100)], [tx('pt1', 'p1', '2026-12-01'), tx('pt2', 'p1', '2026-12-02')]))
+  s = mergeLinked(s, payload('plaid', [acct('p1', 'plaid', 100)], [tx('pt1', 'p1', '2026-12-01')], 'institution', ['pt2']))
+  assert.equal(s.transactions.length, 1)
+  assert.equal(s.transactions[0].id, 'pt1')
+  assert.equal(s.history.at(-1).removed, 1)
 })
 
 function fakeRoot() {

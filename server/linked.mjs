@@ -24,6 +24,7 @@ export function validateSync(body) {
   for (const a of body.accounts) {
     if (!a || typeof a.id !== 'string' || typeof a.balance !== 'number') return 'every account needs id and numeric balance'
   }
+  if (body.removedTransactionIds && !Array.isArray(body.removedTransactionIds)) return 'removedTransactionIds must be an array'
   return null
 }
 
@@ -82,12 +83,20 @@ export function mergeLinked(prev, inc) {
     accounts = [...keptAccounts, ...inc.accounts]
     holdings = [...(p.holdings ?? []).filter((h) => keptIds.has(h.accountId)), ...incHoldings]
   }
+  // Remove transactions that the source reports as removed (e.g. Plaid /transactions/sync removed array).
+  const removedIds = new Set(Array.isArray(inc.removedTransactionIds) ? inc.removedTransactionIds : [])
+  const removedCount = removedIds.size
+  let finalTransactions = tx.list
+  if (removedCount > 0) {
+    finalTransactions = tx.list.filter((t) => !removedIds.has(t.id))
+  }
   const entry = {
     at: inc.syncedAt || new Date().toISOString(),
     ...(perBank ? { bank: instId } : {}),
     accounts: inc.accounts.length,
     received: inc.transactions.length,
     added: tx.added,
+    removed: removedCount,
     window: [windowFrom, windowTo],
   }
   return {
@@ -99,7 +108,7 @@ export function mergeLinked(prev, inc) {
     institutions,
     accounts,
     holdings,
-    transactions: tx.list,
+    transactions: finalTransactions,
     investmentTransactions: inv.list,
     history: [...(p.history ?? []), entry].slice(-60),
   }

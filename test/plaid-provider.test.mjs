@@ -373,3 +373,56 @@ test('removeItem with item_id removes only that item', async () => {
   // Last write updates the index (removed item-1)
   assert.ok(seen.args.includes('access_token:index'))
 })
+
+/* ---------- removed / modified / transactionsError tests ---------- */
+
+test('readTransactions returns added, modified and removed transactions from /transactions/sync', async () => {
+  clearCursorFiles()
+  __resetSyncCache()
+  mockKeychain(true, true)
+  const fetchImpl = async (url, opts) => {
+    const body = JSON.parse(opts.body)
+    if (url.endsWith('/transactions/sync')) {
+      return { ok: true, json: async () => ({ added: [{ transaction_id: 't1', account_id: 'A1', date: '2026-12-01', name: 'Coffee', amount: 5.00, iso_currency_code: 'CAD', pending: false, category: ['Food'], merchant_name: 'Coffee' }], modified: [{ transaction_id: 't2', account_id: 'A1', date: '2026-12-02', name: 'Coffee', amount: 7.00, iso_currency_code: 'CAD', pending: false, category: ['Food'], merchant_name: 'Coffee' }], removed: ['t3'], has_more: false, next_cursor: 'c1' }) }
+    }
+    return { ok: true, json: async () => ({ added: [], modified: [], removed: [], has_more: false }) }
+  }
+  const result = await readTransactions(null, { id: 'plaid:16a36e86f6fed5d4' }, {}, { fetchImpl })
+  __resetSpawnFn()
+  assert.equal(result.transactions.length, 2) // added + modified for the account
+  assert.equal(result.modified.length, 1)
+  assert.deepEqual(result.removed, ['t3'])
+  assert.equal(result.transactions[0].amountCents, -500)
+  assert.equal(result.transactions[1].amountCents, -700)
+})
+
+test('readTransactions captures transactionsError for items without transactions', async () => {
+  clearCursorFiles()
+  __resetSyncCache()
+  mockKeychain(true, true)
+  const fetchImpl = async (url, opts) => {
+    if (url.endsWith('/accounts/get')) {
+      return { ok: true, json: async () => ({ institution: { name: 'Wealthsimple' }, accounts: [{ account_id: 'A1', name: 'Investments', balances: { current: 5000, iso_currency_code: 'CAD' } }] }) }
+    }
+    // transactions/sync fails: item doesn't support transactions
+    const res = new Response(JSON.stringify({ error_code: 'PRODUCT_NOT_READY', error_message: 'transactions product not available for this item' }), { status: 400 })
+    return res
+  }
+  const result = await readTransactions(null, { id: 'plaid:16a36e86f6fed5d4' }, {}, { fetchImpl })
+  __resetSpawnFn()
+  assert.ok(result.transactionsError)
+  assert.equal(result.transactionsError.code, 'PRODUCT_NOT_READY')
+  assert.equal(result.transactions.length, 0)
+})
+
+/* ---------- buildPayload with removedTransactionIds ---------- */
+
+test('buildPayload includes removedTransactionIds when non-empty', () => {
+  const p = buildPayload({ accounts: [], transactions: [], windowFrom: '2026-09-01', windowTo: '2026-12-01', removedTransactionIds: ['t1', 't2'] })
+  assert.deepEqual(p.removedTransactionIds, ['t1', 't2'])
+})
+
+test('buildPayload omits removedTransactionIds when empty', () => {
+  const p = buildPayload({ accounts: [], transactions: [], windowFrom: '2026-09-01', windowTo: '2026-12-01', removedTransactionIds: [] })
+  assert.equal(p.removedTransactionIds, undefined)
+})

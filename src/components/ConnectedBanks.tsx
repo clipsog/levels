@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react'
 import { Plus, RefreshCw, Unplug, Key, User, Eye, EyeOff, Loader2, CreditCard } from 'lucide-react'
-import { connectBank, disconnectBank, syncBank, type BankInfo, fetchKeychainStatus, saveKeychainCredentials, deleteKeychainCredentials, type KeychainStatus, submitTwofaCode, fetchPlaidStatus, createPlaidLinkToken, exchangePlaidPublicToken, syncPlaid, disconnectPlaid, type PlaidStatus } from '@/banks'
+import { connectBank, disconnectBank, syncBank, type BankInfo, fetchKeychainStatus, saveKeychainCredentials, deleteKeychainCredentials, type KeychainStatus, submitTwofaCode, fetchPlaidStatus, createPlaidLinkToken, exchangePlaidPublicToken, syncPlaid, disconnectPlaid, type PlaidStatus, type PlaidAutosync, fetchPlaidAutosync, setPlaidAutosync } from '@/banks'
 import { BankMonogram, BetaBadge, useBanks } from '@/components/BankBits'
 import { Button } from '@/components/obsidian/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/obsidian/card'
@@ -31,6 +31,8 @@ export function ConnectedBanks({ onConnect }: { onConnect: () => void }) {
   const [plaidBusy, setPlaidBusy] = useState(false)
   const [plaidMsg, setPlaidMsg] = useState('')
   const [plaidError, setPlaidError] = useState('')
+  const [plaidAutosync, setPlaidAutosyncState] = useState<PlaidAutosync | null>(null)
+  const [autosyncBusy, setAutosyncBusy] = useState(false)
   const plaidScriptLoaded = useRef(false)
   const plaidHandlerRef = useRef<any>(null)
   const l = linked()
@@ -114,6 +116,12 @@ export function ConnectedBanks({ onConnect }: { onConnect: () => void }) {
       setPlaidStatusData(st)
     } catch {
       /* ignore — status stays null */
+    }
+    try {
+      const auto = await fetchPlaidAutosync()
+      setPlaidAutosyncState(auto)
+    } catch {
+      /* ignore */
     }
   }
 
@@ -286,6 +294,38 @@ export function ConnectedBanks({ onConnect }: { onConnect: () => void }) {
     }
   }
 
+  async function toggleAutosync() {
+    if (!plaidAutosync) return
+    setAutosyncBusy(true)
+    try {
+      const updated = await setPlaidAutosync(!plaidAutosync.enabled)
+      if (updated) {
+        setPlaidAutosyncState(updated)
+        setPlaidMsg(updated.enabled ? 'Auto-resync enabled (every 6h).' : 'Auto-resync disabled.')
+      }
+    } catch (err: any) {
+      setPlaidError(err.message || 'Failed to change auto-resync setting.')
+    } finally {
+      setAutosyncBusy(false)
+    }
+  }
+
+  async function syncAllPlaid() {
+    setPlaidBusy(true)
+    setPlaidError('')
+    try {
+      const result = await syncPlaid()
+      if (!result) throw new Error('Sync returned no result.')
+      setPlaidMsg(`Synced: ${result.transactionsAdded} new transactions, ${result.removedTransactions} removed.`)
+      await refresh()
+      await loadPlaidStatus()
+    } catch (err: any) {
+      setPlaidError(err.message || 'Sync failed.')
+    } finally {
+      setPlaidBusy(false)
+    }
+  }
+
   return (
     <Card className="ob-card-surface py-5 gap-3">
       <CardHeader className="px-5 flex flex-row items-start justify-between gap-3">
@@ -414,17 +454,30 @@ export function ConnectedBanks({ onConnect }: { onConnect: () => void }) {
               </CardDescription>
             </div>
             {!plaidStatusData?.configured ? null : (
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                disabled={plaidBusy}
-                onClick={connectPlaid}
-                className="shrink-0"
-              >
-                {plaidBusy ? <Loader2 className="size-3.5 animate-spin" /> : <CreditCard className="size-3.5" />}
-                <span className="ml-1">Connect bank with Plaid</span>
-              </Button>
+              <div className="flex items-center gap-2 shrink-0">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={plaidBusy}
+                  onClick={connectPlaid}
+                  className="shrink-0"
+                >
+                  {plaidBusy ? <Loader2 className="size-3.5 animate-spin" /> : <CreditCard className="size-3.5" />}
+                  <span className="ml-1">Connect bank with Plaid</span>
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={plaidBusy || !plaidStatusData?.connected}
+                  onClick={syncAllPlaid}
+                  className="shrink-0"
+                >
+                  {plaidBusy ? <Loader2 className="size-3.5 animate-spin" /> : <RefreshCw className="size-3.5" />}
+                  <span className="ml-1">Sync all</span>
+                </Button>
+              </div>
             )}
           </div>
 
@@ -470,6 +523,31 @@ export function ConnectedBanks({ onConnect }: { onConnect: () => void }) {
               Configured but no items connected yet. Click "Connect bank with Plaid" to add one.
             </p>
           )}
+
+          {plaidStatusData && plaidStatusData.configured && (
+            <div className="mt-4 pt-3 border-t border-white/[0.07] flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={plaidAutosync?.enabled ?? false}
+                  onChange={toggleAutosync}
+                  disabled={autosyncBusy || !plaidStatusData.connected}
+                  className="accent-[#4c9bff]"
+                />
+                <span className="text-sm text-foreground">
+                  Auto-resync every 6 hours{plaidAutosync?.enabled ? ' (on)' : ' (off)'}
+                </span>
+                {autosyncBusy && <Loader2 className="size-3.5 animate-spin" />}
+              </div>
+              <span className="text-xs text-muted-foreground">
+                While Levels is open. Off by default.
+              </span>
+            </div>
+          )}
+
+          <p className="mt-3 text-xs text-muted-foreground">
+            Some institutions (e.g. investments-only Canadian banks) may not provide transactions via Plaid. Balances are still shown; a note appears on the bank if transactions are unavailable.
+          </p>
         </div>
       </CardContent>
 

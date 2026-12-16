@@ -175,32 +175,57 @@ function clearCursor(itemId) {
   }
 }
 
-/** Sync all transactions via /transactions/sync (paginated) for one item. */
+/** Sync all transactions via /transactions/sync (paginated) for one item.
+ * Returns added (normalized), modified (normalized), and removed transaction ids,
+ * plus the final cursor which is persisted per item. If the item does not
+ * support transactions (e.g. investments-only Canadian institutions), the error
+ * is captured in `transactionsError` instead of failing the whole sync. */
 async function syncAllTransactions(accessToken, itemId, { fetchImpl = fetch } = {}) {
   let cursor = readCursor(itemId)
-  const allTxs = []
+  const allAdded = []
+  const allModified = []
+  const allRemoved = []
+  let transactionsError = null
   for (let page = 0; page < 25; page++) {
     const body = { access_token: accessToken }
     if (cursor) body.cursor = cursor
-    const data = await plaidApi('/transactions/sync', body, { fetchImpl })
+    let data
+    try {
+      data = await plaidApi('/transactions/sync', body, { fetchImpl })
+    } catch (err) {
+      // ITEM_LOGIN_REQUIRED / ITEM_NOT_FOUND still need re-auth — propagate.
+      if (err.code === 'ITEM_LOGIN_REQUIRED' || err.code === 'ITEM_NOT_FOUND' || err.messageFromPlaid === 'ITEM_LOGIN_REQUIRED') throw err
+      // Other errors (e.g. transactions not supported for this item) are captured
+      // so the link can still complete with balances only.
+      transactionsError = err
+      break
+    }
     for (const tx of data.added ?? []) {
       const accountId = plaidAccountId(tx.account_id)
       const normalized = normalizePlaidTransaction(tx, accountId)
-      if (normalized) allTxs.push(normalized)
+      if (normalized) allAdded.push(normalized)
+    }
+    for (const tx of data.modified ?? []) {
+      const accountId = plaidAccountId(tx.account_id)
+      const normalized = normalizePlaidTransaction(tx, accountId)
+      if (normalized) allModified.push(normalized)
+    }
+    for (const txId of data.removed ?? []) {
+      allRemoved.push(txId)
     }
     if (!data.has_more) break
     cursor = data.next_cursor
     writeCursor(cursor, itemId)
   }
   if (cursor) writeCursor(cursor, itemId)
-  // Group by canonical account id.
+  // Group added/modified by canonical account id.
   const byAccount = new Map()
-  for (const t of allTxs) {
+  for (const t of [...allAdded, ...allModified]) {
     const list = byAccount.get(t.accountId) ?? []
     list.push(t)
     byAccount.set(t.accountId, list)
   }
-  return { accessToken, itemId, transactions: byAccount }
+  return { accessToken, itemId, transactions: byAccount, added: allAdded, modified: allModified, removed: allRemoved, transactionsError }
 }
 
 // Per-run cache: sync once per item, reuse for every account in the same run.
@@ -283,21 +308,25 @@ export async function readBalance(_page, account, { fetchImpl = fetch } = {}) {
 
 export async function readTransactions(_page, account, { since } = {}, { fetchImpl = fetch } = {}) {
   const resolved = await resolveAccessTokens()
-  if (resolved.mode === 'none') return { transactions: [], skipped: 0 }
+  if (resolved.mode === 'none') return { transactions: [], removed: [], modified: [], skipped: 0, transactionsError: null }
 
-  let allTxs = []
+  let allAdded = []
+  let allRemoved = []
+  let allModified = []
+  let transactionsError = null
   for (const [itemId, accessToken] of Object.entries(resolved.tokens)) {
     if (!syncCache || syncCache.accessToken !== accessToken || syncCache.itemId !== itemId) {
       syncCache = await syncAllTransactions(accessToken, itemId, { fetchImpl })
     }
     const txs = syncCache.transactions.get(account.id) ?? []
-    allTxs = allTxs.concat(txs)
+    allAdded = allAdded.concat(txs)
+    allRemoved = allRemoved.concat(syncCache.removed ?? [])
+    allModified = allModified.concat(syncCache.modified ?? [])
+    if (syncCache.transactionsError) transactionsError = syncCache.transactionsError
   }
 
-  if (since) {
-    return { transactions: allTxs.filter((t) => t.date >= since), skipped: 0 }
-  }
-  return { transactions: allTxs, skipped: 0 }
+  const filtered = since ? allAdded.filter((t) => t.date >= since) : allAdded
+  return { transactions: filtered, removed: allRemoved, modified: allModified, skipped: 0, transactionsError }
 }
 
 export function dedupeTransactions(txs) {
@@ -328,7 +357,7 @@ function institutionNameFor(stored) {
   return stored && stored.institution ? stored.institution : 'Plaid'
 }
 
-export function buildPayload({ accounts, transactions, windowFrom, windowTo, syncedAt = new Date().toISOString() }) {
+export function buildPayload({ accounts, transactions, windowFrom, windowTo, removedTransactionIds = [], syncedAt = new Date().toISOString() }) {
   return {
     format: 'levels-linked-v1',
     source: SOURCE,
@@ -341,6 +370,7 @@ export function buildPayload({ accounts, transactions, windowFrom, windowTo, syn
     holdings: [],
     investmentTransactions: [],
     transactions,
+    ...(removedTransactionIds.length ? { removedTransactionIds } : {}),
   }
 }
 

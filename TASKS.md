@@ -96,20 +96,25 @@ Libraries: BDK only for transaction/fee/verify/broadcast; `bbqr@1.2.0` (exact) f
 - `npm run db:restore` implemented with validation, safety copy, and full test coverage.
 - Keychain login is opt-in per bank (Bank view → key icon). Saved passwords live only in the macOS Keychain (`levels-bank-<bankId>`), written via `security -i` with the password on stdin — never argv, repo files, SQLite, or logs. In-flight 2FA codes briefly sit in a `0600` file under `data/bank-sync/twofa/` until consumed/cleared; never commit `data/`.
 
-## Plaid integration (multi-bank, done)
+## Plaid integration (multi-bank, end-to-end)
 
 Setup steps for Carl (no key values in this file):
 1. Create a Plaid account at https://plaid.com/ and request a Trial tier (Sandbox is free and used by default).
 2. In the Plaid Dashboard, note your `client_id` and `secret` (Sandbox credentials).
-3. Add them to the macOS Keychain (service `levels-plaid`), account names `client_id` and `secret`, e.g.:
-   - `security add-generic-password -s levels-plaid -a client_id -w` (enter client_id when prompted)
-   - `security add-generic-password -s levels-plaid -a secret -w` (enter secret when prompted)
-4. Restart Levels. The app reads credentials from the Keychain at runtime — never from the repo, `.env`, or logs.
-5. In the Levels app: Connect a bank → Plaid → Plaid Link opens, exchange the public token, then sync. Accounts and transactions appear in the same views as other bank sources.
-6. If Plaid is not configured, the app shows "Plaid not configured — add Plaid client_id and secret to the macOS Keychain (service levels-plaid)" instead of crashing.
-7. If an item needs re-auth (ITEM_LOGIN_REQUIRED), the app shows "Plaid item needs re-auth — connect via Plaid Link again."
+3. Add them to the macOS Keychain (service `levels-plaid`), account names `client_id` and `secret`.
+4. Restart Levels. Connect a bank → Plaid → Plaid Link opens, exchange the public token, sync.
+5. Docs: `docs/plaid.md` (setup, production enablement, error reference).
+6. Production LaunchAgent template: `scripts/launchd/com.levels.api.plist.example` (not loaded by default).
+
+Features:
+- CSP allows `https://cdn.plaid.com` (script, frame) + Plaid API origins for Vite dev (5176) and dist (8787). Test: `test/csp.test.mjs`.
+- `/transactions/sync` with per-item sync cursor: added/modified/removed transactions handled; deduped in ledger.
+- Canadian institutions: transactions requested where available; graceful fallback (balances shown, note when unavailable).
+- Auto-resync: toggle in Connected banks (6h, off by default) + "Sync all" button. Persisted in app state.
+- Clear UI errors: invalid keys, production not approved, rate limits, INSTITUTION_NOT_SUPPORTED, Link closed by user.
 
 Tests use mocks/fixtures only (mocked `security` CLI and mocked `fetch`), never the real Plaid API or real Keychain. Environment defaults to Sandbox (`PLAID_ENV`).
+
 
 ## v2 note — do not build
 

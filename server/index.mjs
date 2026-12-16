@@ -12,6 +12,8 @@ import { registerKeychainRoutes } from './keychain.mjs'
 import { registerBitcoinRoutes } from './bitcoin-routes.mjs'
 import { getSyncMode } from './sync-mode.mjs'
 import { registerFxRoutes } from './fx.mjs'
+import { cspMiddleware } from './csp.mjs'
+import { startAutosync } from './plaid.mjs'
 import { deleteState, getSharedPool, getStorageMode, loadState, saveState, storageHealth } from './storage.mjs'
 import { networkCalls } from './network.mjs'
 import { isEnvelope } from '../src/crypto.mjs'
@@ -43,6 +45,9 @@ const STORAGE = getStorageMode()
 const app = express()
 app.set('trust proxy', 1)
 app.use(express.json({ limit: '3mb' }))
+
+/** Content-Security-Policy on HTML responses (Plaid Link needs cdn.plaid.com). */
+app.use(cspMiddleware)
 
 /** Liveness for Render (must stay 200 or deploy never goes “Live”). */
 app.get('/health', (_req, res) => {
@@ -130,6 +135,16 @@ registerBankRoutes(app, { loadLinked: async () => (await loadState(LINKED_KEY)) 
 
 /** Plaid integration: Link token, token exchange, sync, disconnect. Loopback only. */
 registerPlaidRoutes(app, { loadLinked: async () => (await loadState(LINKED_KEY)) ?? null, saveLinked: (v) => saveState(LINKED_KEY, v) })
+
+/** Start Plaid auto-resync if previously enabled. */
+;(async () => {
+  try {
+    const state = await loadState(`${PROFILE_KEY}:plaid-autosync`)
+    if (state?.enabled) startAutosync({ port: PORT })
+  } catch {
+    /* ignore — auto-resync starts off */
+  }
+})()
 
 /** USD→CAD rate for pending income (server-side, cached). */
 if (process.env.LEVELS_FX_ENABLED !== '0') registerFxRoutes(app)
