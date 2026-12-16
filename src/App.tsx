@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Download, Landmark, Lock, Plus } from 'lucide-react'
+import { Bitcoin, Download, Landmark, Lock, Plus } from 'lucide-react'
 import { AnimatePresence, MotionConfig } from 'motion/react'
 import { BrandMark } from '@/components/BrandMark'
 import { LegacyViewHost, type LegacyView } from '@/components/LegacyViewHost'
@@ -12,10 +12,11 @@ import { READ_ONLY } from '@/read-only'
 import { downloadEncryptedBackup, load, lock, onRender, s, saveStatus, vaultStatus } from '@/store'
 import { loadSyncSettings } from '@/sync'
 import { BankView } from '@/views/BankView'
+import { BitcoinView } from '@/views/BitcoinView'
 import { ConnectBankView } from '@/views/ConnectBankView'
 import { LockScreen } from '@/views/LockScreen'
 
-type View = LegacyView | 'bank' | 'connect'
+type View = LegacyView | 'bank' | 'bitcoin' | 'connect'
 
 const FULL_VIEWS: Array<{ id: View; label: string }> = [
   { id: 'overview', label: 'Overview' },
@@ -25,10 +26,12 @@ const FULL_VIEWS: Array<{ id: View; label: string }> = [
   { id: 'debt', label: 'Debt' },
   { id: 'credit', label: 'Credit' },
   { id: 'investing', label: 'Investing' },
+  { id: 'bitcoin', label: 'Bitcoin' },
   { id: 'connect', label: 'Connect a bank' },
 ]
 const BANK_VIEWS: Array<{ id: View; label: string }> = [
   { id: 'bank', label: 'Bank' },
+  { id: 'bitcoin', label: 'Bitcoin' },
   { id: 'connect', label: 'Connect a bank' },
 ]
 const VIEWS = READ_ONLY ? BANK_VIEWS : FULL_VIEWS
@@ -137,7 +140,14 @@ export function App() {
                           : 'text-muted-foreground hover:bg-white/[0.045] hover:text-foreground'
                       }`}
                     >
-                      {READ_ONLY && (item.id === 'connect' ? <Plus className="size-4 shrink-0" /> : <Landmark className="size-4 shrink-0" />)}
+                      {READ_ONLY &&
+                        (item.id === 'connect' ? (
+                          <Plus className="size-4 shrink-0" />
+                        ) : item.id === 'bitcoin' ? (
+                          <Bitcoin className="size-4 shrink-0" />
+                        ) : (
+                          <Landmark className="size-4 shrink-0" />
+                        ))}
                       <span>{item.label}</span>
                     </button>
                   )
@@ -198,7 +208,9 @@ export function App() {
               <main className="ob-window-panel min-h-[calc(100vh-58px)] md:min-h-[calc(100vh-16px)] md:rounded-[18px] px-4 py-6 sm:px-8 sm:py-8">
                 <div className="mx-auto max-w-[960px]">
                   {view === 'bank' ? (
-                    <BankView onConnect={() => navigate('connect')} />
+                    <BankView onConnect={() => navigate('connect')} onOpenBitcoin={() => navigate('bitcoin')} />
+                  ) : view === 'bitcoin' ? (
+                    <BitcoinView />
                   ) : view === 'connect' ? (
                     <ConnectBankView onDone={() => navigate(READ_ONLY ? 'bank' : 'overview')} />
                   ) : (

@@ -58,7 +58,7 @@ Active milestone: Bitcoin self-custody, Phase 1 (watch-only) — see **Self-cust
 - [x] Step 2: Server Bitcoin settings + guarded `/api/bitcoin/*` routes; no default backend URL; listed in `/api/network` only once configured
 - [ ] Step 3: Encrypted vault model v5 with `bitcoin` wallets/snapshots; v4 migration; tests
 - [x] Step 4: BIP-329 label parse/import/export + UTXO coin label lookup; tests
-- [ ] Step 5: Bitcoin view (setup, backend settings, sync, receive address, UTXOs, labels) + bank vs self-custody dashboard split
+- [x] Step 5: Bitcoin view (setup, backend settings, sync, receive address, UTXOs, labels) + bank vs self-custody dashboard split
 - [ ] Step 6/7: Full test suite + build pass; summary
 
 ## Next steps (Month 1)

@@ -3,6 +3,7 @@ import { ArrowDownLeft, ArrowUpRight, CreditCard, Landmark, PiggyBank, Search, X
 import { motion } from 'motion/react'
 import { SyncControl } from '@/components/SyncControl'
 import { ConnectedBanks } from '@/components/ConnectedBanks'
+import { WealthSplit } from '@/components/WealthSplit'
 import { Badge } from '@/components/obsidian/badge'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/obsidian/card'
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/obsidian/empty'
@@ -90,7 +91,7 @@ function SyncBadge() {
   )
 }
 
-export function BankView({ onConnect }: { onConnect: () => void }) {
+export function BankView({ onConnect, onOpenBitcoin }: { onConnect: () => void; onOpenBitcoin?: () => void }) {
   const l = linked()
   const state = s()
   const [flow, setFlow] = useState<FlowFilter>('all')
@@ -148,6 +149,8 @@ export function BankView({ onConnect }: { onConnect: () => void }) {
         </div>
         <SyncControl />
       </header>
+
+      <WealthSplit onOpenBitcoin={onOpenBitcoin} />
 
       <ConnectedBanks onConnect={onConnect} />
 
