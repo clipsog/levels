@@ -730,10 +730,13 @@ export async function readKohoBalance(page, entry) {
       const labelled = label
         ? [...document.querySelectorAll('body *')].filter((e) => (e.textContent || '').trim().toLowerCase() === label.toLowerCase()).map((e) => `${e.tagName.toLowerCase()}.${typeof e.className === 'string' ? e.className.split(/\s+/).slice(0, 2).join(' ') : ''}`)
         : []
-      return { dollarDist, labelled: labelled.slice(0, 4), textLen: t.length }
-    }, entry.balanceAfter ?? '').catch(() => ({ dollarDist: -1, labelled: [], textLen: 0 }))
+      const headings = [...document.querySelectorAll('h1, h2')].slice(0, 6).map((e) => (e.textContent || '').trim().slice(0, 40))
+      const hasDollar = /\$[\d,]+\.\d{2}/.test(t)
+      const hasAssets = low.includes('my assets')
+      return { dollarDist, labelled: labelled.slice(0, 4), textLen: t.length, headings, hasDollar, hasAssets }
+    }, entry.balanceAfter ?? '').catch(() => ({ dollarDist: -1, labelled: [], textLen: 0, headings: [], hasDollar: false, hasAssets: false }))
     const inCard = diagIn(cardText, entry.balanceAfter ?? '')
-    console.log(`Balance unreadable for ${entry.name ?? entry.id}: cardFound=${cardFound} labelFound=${labelFound} dollarFound=${dollarFound} dollarDist=${probe.dollarDist} labelled=${probe.labelled.join(';') || '(none)'} cardDist=${inCard.dist} between=${JSON.stringify(inCard.between)}. Trying the Show-balance toggle…`)
+    console.log(`Balance unreadable for ${entry.name ?? entry.id}: cardFound=${cardFound} labelFound=${labelFound} dollarFound=${dollarFound} dollarDist=${probe.dollarDist} labelled=${probe.labelled.join(';') || '(none)'} cardDist=${inCard.dist} between=${JSON.stringify(inCard.between)} url=${page.url()} headings=${JSON.stringify(probe.headings)} hasDollar=${probe.hasDollar} hasAssets=${probe.hasAssets} textLen=${probe.textLen}. Trying the Show-balance toggle…`)
     revealed = await tryRevealBalance(page)
     if (revealed) {
       cardText = await textOf(page.locator(entry.balance))
