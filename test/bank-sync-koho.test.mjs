@@ -712,6 +712,26 @@ test('readKohoBalance DOM fallback skips a hidden first copy and uses the next l
   assert.equal(balance, 42)
 })
 
+test('readKohoBalance body-text fallback anchors to the label when rendered and DOM reads miss', async () => {
+  // Rendered card text lacks the amount (hidden balance copy), and the ancestor
+  // walk yields nothing — but the flattened DOM text carries "label [amount]"
+  // with the $ right after the label (as live diagnostics showed).
+  const page = {
+    goto: async () => {},
+    waitForLoadState: async () => {},
+    waitForTimeout: async () => {},
+    waitForFunction: async () => {},
+    locator: () => ({ first: () => ({ innerText: async () => 'Spendable balance\nAdd money\nCards\nLatest activity' }) }),
+    evaluate: async (fn, label) => {
+      if (typeof label === 'string' && label === 'Spendable balance') return 'Spendable balance' // ancestor walk misses
+      return 'Nav Spendable balance $1,234.56 Add money Cards Latest activity' // body text
+    },
+  }
+  const entry = { id: 'koho:spending', name: 'Koho Spending', url: 'https://web.koho.ca/transactions', balance: 'div.rounded-12.bg-surface-default:has-text("Spendable balance")', balanceAfter: 'Spendable balance' }
+  const { balance } = await readKohoBalance(page, entry)
+  assert.equal(balance, 1234.56)
+})
+
 test('readSavingsBalance waits for the cards to paint before collecting', async () => {
   const waited = []
   const page = {

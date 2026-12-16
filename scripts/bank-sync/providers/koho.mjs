@@ -670,6 +670,27 @@ export async function readKohoBalance(page, entry) {
     const b = extractBalance(raw, entry.balanceAfter)
     if (b !== null) { balance = b; cardText = raw }
   }
+  if (balance === null && entry.balanceAfter) {
+    // Body-text fallback: the amount is present in the flattened DOM text right
+    // after the label (diagnostics show it ~15 chars along) even when neither the
+    // rendered card text nor the ancestor walk surfaces it (the amount may live
+    // in a sibling subtree). Same tight anchor as extractBalance, tried at every
+    // label occurrence; first anchored amount wins, else still null.
+    const bodyText = await page.evaluate(() => (document.body?.textContent ?? '').replace(/\s+/g, ' ').trim()).catch(() => '')
+    if (bodyText) {
+      const low = bodyText.toLowerCase()
+      const needle = entry.balanceAfter.toLowerCase()
+      let at = 0
+      while (balance === null) {
+        const i = low.indexOf(needle, at)
+        if (i < 0) break
+        const m = bodyText.slice(i + needle.length, i + needle.length + 30).match(/-?\$[\d,]+\.\d{2}|\(\$[\d,]+\.\d{2}\)/)
+        if (m) balance = parseKohoBalance(m[0])
+        at = i + needle.length
+      }
+      if (balance !== null) cardText = bodyText
+    }
+  }
   let revealed = false
   if (balance === null) {
     const cardFound = cardText.length > 0
