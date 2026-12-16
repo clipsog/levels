@@ -14,10 +14,11 @@ import { existsSync } from 'fs'
 import path from 'path'
 import koho from './koho.mjs'
 import plaid from './plaid.mjs'
+import directLogin from './direct-login.mjs'
 import { BANK_PROVIDERS } from './banks.mjs'
 
-/** KOHO is tuned (hand-made selectors). Plaid is API-driven. Every other bank is generic auto-connect, BETA, UNTESTED. */
-const LIST = [koho, plaid, ...BANK_PROVIDERS]
+/** KOHO is tuned (hand-made selectors). Plaid is API-driven. Direct login is a headless-browser skeleton. Every other bank is generic auto-connect, BETA, UNTESTED. */
+const LIST = [koho, plaid, directLogin, ...BANK_PROVIDERS]
 
 export const PROVIDERS = Object.fromEntries(LIST.map((p) => [p.id, p]))
 

@@ -115,3 +115,16 @@ Tests use mocks/fixtures only (mocked `security` CLI and mocked `fetch`), never 
 
 - USB/HID support for Jade and BitBox02 is v2. Do not build it. Levels remains Esplora-only for sync and broadcast.
 - Any future Jade/BitBox02 support must keep private keys on the device: Levels exports unsigned PSBT via file/base64/BBQr QR and imports signed PSBT only; Levels never holds keys, seeds, or PIN material.
+
+## Direct bank-login sync (design)
+
+A second provider behind the same provider interface and normalized format as Plaid, for banks that have no API and must be reached through a local headless browser session on Carl's Mac.
+
+- **Session:** local headless browser (Playwright), one profile per bank under `data/bank-browser/<id>/`. No remote browser, no cloud.
+- **Credentials:** username/password stored only in the macOS Keychain (service `levels-bank-direct-login`), read at runtime via the `security` CLI — never in the repo, `.env`, SQLite, or logs.
+- **2FA:** always approved by Carl live. The provider pauses and surfaces a 2FA prompt in the Levels UI; it never attempts unattended login, never stores 2FA secrets, and never auto-enters codes.
+- **Rate limiting:** syncs are rate-limited (minimum interval between syncs, configurable per bank). No aggressive polling.
+- **Challenge/captcha stop:** on any new challenge, captcha, or unexpected page, the sync stops immediately, reports "challenge required — approve in app", and waits for Carl. Never auto-solves.
+- **First bank:** TBD by Carl. No bank is hard-coded or pre-connected.
+- **Interface:** implements the standard provider interface (`isLoggedIn`, `listAccounts`, `readBalance`, `readTransactions`, `ensureLogin`, `withLastKnownBalances`, `dedupeTransactions`, `buildPayload`) producing the canonical account/transaction format, so it feeds the same screens and storage as Plaid and KOHO without UI changes.
+- **Skeleton only:** this milestone builds only the skeleton, which always reports "not configured" and never logs in, never contacts a bank site, never touches a real Keychain. Fixture-based parser tests use fake data only.

@@ -12,7 +12,7 @@ test('every registered provider exposes the standard provider interface', () => 
   for (const p of listProviders()) {
     assert.equal(typeof p.id, 'string', 'id')
     assert.equal(typeof p.name, 'string', `${p.id} name`)
-    assert.match(p.loginUrl, /^https:\/\//, `${p.id} loginUrl`)
+    if (p.loginUrl) assert.match(p.loginUrl, /^https:\/\//, `${p.id} loginUrl`)
     for (const fn of INTERFACE) assert.equal(typeof p[fn], 'function', `${p.id}.${fn}`)
   }
 })
@@ -95,6 +95,6 @@ test('the Canadian bank list: real names, https login URLs on the bank\'s own do
   }
   const summary = providerSummaries()
   assert.equal(summary.find((s) => s.id === 'koho').status, 'supported')
-  // 11 Canadian banks + Plaid (beta, API-driven)
-  assert.equal(summary.filter((s) => s.status === 'beta, untested').length, want.length + 1)
+  // 11 Canadian banks + Plaid + direct-login (beta, untested)
+  assert.equal(summary.filter((s) => s.status === 'beta, untested').length, want.length + 2)
 })

@@ -1,0 +1,15 @@
+{
+  "account": {
+    "id": "acct-001",
+    "name": "Chequing",
+    "currency": "CAD",
+    "mask": "5678"
+  },
+  "transactions": [
+    { "date": "2026-12-01", "description": "Coffee Shop", "amount": -5.00, "merchant": "Coffee Shop", "pending": false },
+    { "date": "2026-12-02", "description": "Grocery Store", "amount": -42.30, "merchant": "Grocery Store", "pending": false },
+    { "date": "2026-12-03", "description": "Payroll Deposit", "amount": 2500.00, "merchant": "Employer Inc", "pending": false },
+    { "date": "2026-12-05", "description": "Gas Station", "amount": -60.00, "merchant": "Shell", "pending": true },
+    { "date": "2026-12-07", "description": "Internet Bill", "amount": -85.00, "merchant": "Bell", "pending": false }
+  ]
+}
