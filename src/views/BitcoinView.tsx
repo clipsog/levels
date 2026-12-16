@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { motion } from 'motion/react'
 import {
   AlertTriangle,
@@ -6,17 +6,23 @@ import {
   Check,
   Copy,
   Download,
+  Film,
   Plus,
   RefreshCw,
   ShieldCheck,
   Trash2,
   Upload,
+  Video,
   Wallet,
 } from 'lucide-react'
+import { splitQRs, renderQRImage } from 'bbqr'
 import {
   addBitcoinWallet,
   btcText,
+  buildBitcoinSend,
+  broadcastBitcoinSend,
   clearBitcoinSettings,
+  getBitcoinFeeEstimates,
   getBitcoinSettings,
   networkText,
   removeBitcoinWallet,
@@ -25,6 +31,8 @@ import {
   saveWalletLabels,
   syncBitcoinWallet,
   type BitcoinSettings,
+  type BitcoinSendDraft,
+  verifyBitcoinSignedSend,
 } from '@/bitcoin'
 import { exportBip329, findLabel, parseBip329, setLabel, utxoCoinLabel } from '@/bitcoin-labels.mjs'
 import type { LabelError } from '@/bitcoin-labels.mjs'
@@ -138,7 +146,6 @@ function BackendSettingsCard() {
   async function onSave(e: FormEvent) {
     e.preventDefault()
     setBusy(true)
-    setStatus({ text: '', tone: 'muted' })
     const r = await saveBitcoinSettings(url)
     setBusy(false)
     if (r.error || !r.settings) {
@@ -152,7 +159,6 @@ function BackendSettingsCard() {
 
   async function onClear() {
     setBusy(true)
-    setStatus({ text: '', tone: 'muted' })
     const r = await clearBitcoinSettings()
     setBusy(false)
     if (r.error || !r.settings) {
@@ -712,9 +718,612 @@ function WalletDetail({ walletId }: { walletId: string }) {
   )
 }
 
+function base64ToBytes(base64: string): Uint8Array {
+  const binary = atob(base64)
+  const bytes = new Uint8Array(binary.length)
+  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i)
+  return bytes
+}
+
+function SendDialog({
+  open,
+  onOpenChange,
+  walletId,
+}: {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  walletId: string
+}) {
+  const wallet = s().bitcoin.wallets.find((w) => w.id === walletId) ?? null
+  const snap = wallet?.snapshot ?? null
+  if (!wallet || !snap) return null
+  const sendWalletId = wallet.id
+  const [settings, setSettings] = useState<BitcoinSettings | null>(null)
+  const [stage, setStage] = useState<'compose' | 'review' | 'sign' | 'confirm' | 'done' | null>(null)
+  const [recipients, setRecipients] = useState<{ address: string; amountSats: number }[]>([])
+  const [addressInput, setAddressInput] = useState('')
+  const [amountInput, setAmountInput] = useState('')
+  const [selectedOutpoints, setSelectedOutpoints] = useState<string[]>([])
+  const [feeRateInput, setFeeRateInput] = useState('')
+  const [selectedRate, setSelectedRate] = useState<{ blocks: number; satPerVb: number } | null>(null)
+  const [suggestedRates, setSuggestedRates] = useState<{ blocks: number; satPerVb: number }[]>([])
+  const [buildBusy, setBuildBusy] = useState(false)
+  const [verifyBusy, setVerifyBusy] = useState(false)
+  const [broadcastBusy, setBroadcastBusy] = useState(false)
+  const [scannerOpen, setScannerOpen] = useState(false)
+  const [scannerError, setScannerError] = useState('')
+  const [draft, setDraft] = useState<BitcoinSendDraft | null>(null)
+  const [signedPsbtBase64, setSignedPsbtBase64] = useState('')
+  const [verified, setVerified] = useState(false)
+  const [qrImageUrl, setQrImageUrl] = useState<string | null>(null)
+  const [qrParts, setQrParts] = useState<string[] | null>(null)
+  const [error, setError] = useState('')
+  const videoRef = useRef<HTMLVideoElement>(null)
+
+  useEffect(() => {
+    let alive = true
+    getBitcoinSettings().then((r) => {
+      if (!alive) return
+      setSettings(r.settings ?? null)
+    })
+    return () => { alive = false }
+  }, [])
+
+  useEffect(() => {
+    if (!open || !settings?.configured) {
+      setSuggestedRates([])
+      return
+    }
+    let alive = true
+    getBitcoinFeeEstimates().then((r) => {
+      if (!alive) return
+      if (r.rates) setSuggestedRates(r.rates)
+    })
+    return () => { alive = false }
+  }, [open, settings])
+
+  useEffect(() => {
+    if (!open) {
+      setStage(null)
+      setRecipients([])
+      setAddressInput('')
+      setAmountInput('')
+      setSelectedOutpoints([])
+      setFeeRateInput('')
+      setSelectedRate(null)
+      setDraft(null)
+      setSignedPsbtBase64('')
+      setVerified(false)
+      setQrImageUrl(null)
+      setQrParts(null)
+        setError('')
+    }
+  }, [open])
+
+  useEffect(() => {
+    return () => {
+      if (qrImageUrl) URL.revokeObjectURL(qrImageUrl)
+    }
+  }, [qrImageUrl])
+
+  useEffect(() => {
+    if (!scannerOpen || !videoRef.current) return
+    let active = true
+    let controls: { stop: () => void } | null = null
+    let stream: MediaStream | null = null
+    async function start() {
+      try {
+        setScannerError('')
+        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } })
+        const video = videoRef.current
+        if (!video) return
+        video.srcObject = stream
+        await video.play()
+        const { BrowserQRCodeReader } = await import('@zxing/browser')
+        const reader = new BrowserQRCodeReader()
+        controls = await reader.decodeFromVideoElement(video, (result, error) => {
+          if (!active) return
+          if (result) {
+            setSignedPsbtBase64(result.getText().trim())
+            controls?.stop()
+            setScannerOpen(false)
+          } else if (error) {
+            setScannerError(String(error?.message ?? 'Could not scan that QR code.'))
+          }
+        })
+      } catch (err) {
+        setScannerError(String((err as Error)?.message ?? 'Could not start the QR scanner.'))
+      }
+    }
+    start()
+    return () => {
+      active = false
+      controls?.stop()
+      if (stream) stream.getTracks().forEach((track) => track.stop())
+      const video = videoRef.current
+      if (video) video.srcObject = null
+    }
+  }, [scannerOpen])
+
+  const utxos = snap?.utxos ?? []
+  const isOutpointSelected = (outpoint: string) => selectedOutpoints.includes(outpoint)
+  const toggleOutpoint = (outpoint: string) => {
+    setSelectedOutpoints((prev) => (prev.includes(outpoint) ? prev.filter((o) => o !== outpoint) : [...prev, outpoint]))
+  }
+  const feeRate = selectedRate ? selectedRate.satPerVb : Number(feeRateInput)
+  const validFeeRate = Number.isFinite(feeRate) && feeRate > 0
+  const validRecipients = recipients.length > 0 && recipients.every((r) => r.address.trim() && Number.isSafeInteger(r.amountSats) && r.amountSats > 0)
+  const mainnetSendAllowed = settings?.allowMainnetSend === true
+  const mainnetBlocked = wallet?.network === 'bitcoin' && !mainnetSendAllowed
+
+  function addRecipient(e: FormEvent) {
+    e.preventDefault()
+    if (buildBusy || !addressInput.trim()) return
+    const amount = Number(amountInput)
+    if (!Number.isSafeInteger(amount) || amount <= 0) return
+    setRecipients([...recipients, { address: addressInput.trim(), amountSats: amount }])
+    setAddressInput('')
+    setAmountInput('')
+  }
+
+  function removeRecipient(index: number) {
+    setRecipients(recipients.filter((_, i) => i !== index))
+  }
+
+  async function onBuild() {
+    setError('')
+    if (!validRecipients) { setError('Add at least one valid recipient and amount.'); return }
+    if (!validFeeRate) { setError('Enter a fee rate greater than zero.'); return }
+    if (mainnetBlocked) { setError('Mainnet sending is disabled. Enable it in Bitcoin settings first.'); return }
+    setBuildBusy(true)
+    const r = await buildBitcoinSend(sendWalletId, {
+      recipients,
+      selectedOutpoints: selectedOutpoints.length ? selectedOutpoints : null,
+      feeRateSatVb: feeRate,
+    })
+    setBuildBusy(false)
+    if (r.error || !r.draft) { setError(r.error ?? 'Could not build that transaction.'); return }
+    setDraft(r.draft)
+    setStage('review')
+  }
+
+  function copyDraft() {
+    if (!draft) return
+    void navigator.clipboard.writeText(draft.psbtBase64)
+  }
+
+  function downloadDraft() {
+    if (!draft) return
+    const blob = new Blob([draft.psbtBase64], { type: 'text/plain' })
+    const href = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = href
+    link.download = 'levels-bitcoin-psbt.txt'
+    link.click()
+    URL.revokeObjectURL(href)
+  }
+
+  async function onGenerateQr() {
+    if (!draft) return
+    setError('')
+    try {
+      const bytes = base64ToBytes(draft.psbtBase64)
+      const { parts, version } = splitQRs(bytes, 'P')
+      const buffer = await renderQRImage(parts, version, { mode: 'animated', frameDelay: 250, scale: 4, margin: 4 })
+      const blob = new Blob([buffer], { type: 'image/png' })
+      setQrImageUrl(URL.createObjectURL(blob))
+      setQrParts(parts)
+    } catch {
+      setError('Could not render the QR code.')
+    }
+  }
+
+  function onSignedFile(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0]
+    if (!file) return
+    const reader = new FileReader()
+    reader.onload = () => {
+      setSignedPsbtBase64(typeof reader.result === 'string' ? reader.result.trim() : '')
+    }
+    reader.readAsText(file)
+    e.target.value = ''
+  }
+
+  async function onVerifySigned() {
+    setError('')
+    if (!draft || !signedPsbtBase64) return
+    setVerifyBusy(true)
+    const r = await verifyBitcoinSignedSend(sendWalletId, { txid: draft.txid, psbtBase64: draft.psbtBase64 }, signedPsbtBase64)
+    setVerifyBusy(false)
+    if (r.error || !r.txid) { setError(r.error ?? 'Could not verify that signed PSBT.'); return }
+    setVerified(true)
+    setStage('confirm')
+  }
+
+  async function onBroadcast() {
+    setError('')
+    if (!draft || !signedPsbtBase64 || !verified) return
+    setBroadcastBusy(true)
+    const r = await broadcastBitcoinSend(sendWalletId, draft, signedPsbtBase64)
+    setBroadcastBusy(false)
+    if (r.error || !r.txid) { setError(r.error ?? 'Could not broadcast that transaction.'); return }
+    setStage('done')
+  }
+
+  const changeOutput = draft?.outputs.find((o) => o.role === 'change')
+  const recipientOutputs = draft?.outputs.filter((o) => o.role === 'recipient') ?? []
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="bg-[#16171a] border-white/10 text-foreground shadow-[inset_0_1px_0_rgba(255,255,255,0.09),0_28px_64px_-12px_rgba(0,0,0,0.85)]">
+        <DialogHeader>
+          <DialogTitle>Send Bitcoin</DialogTitle>
+          <DialogDescription className="text-muted-foreground">
+            Levels is watch-only. Build an unsigned PSBT here, sign it externally, then import the signed PSBT and confirm broadcast.
+          </DialogDescription>
+        </DialogHeader>
+        <div className="px-5 pb-4 space-y-4">
+          {stage === null || stage === 'compose' ? (
+            <>
+              <div className="rounded-lg border border-[#f2b54a]/20 bg-[#f2b54a]/[0.06] p-3 space-y-2 text-xs text-[#f7c66d]">
+                <div className="flex items-start gap-2">
+                  <AlertTriangle className="size-4 shrink-0 mt-0.5" />
+                  <p>Never paste a seed phrase or private key. Levels cannot sign for this wallet.</p>
+                </div>
+                <div className="flex items-start gap-2">
+                  <AlertTriangle className="size-4 shrink-0 mt-0.5" />
+                  <p>
+                    Public Esplora backends can see the addresses you query. Save a backend only when you want to sync, and
+                    prefer a self-hosted node for privacy.
+                  </p>
+                </div>
+                {mainnetBlocked && (
+                  <div className="flex items-start gap-2">
+                    <AlertTriangle className="size-4 shrink-0 mt-0.5" />
+                    <p>Mainnet sending is disabled. Enable it in Bitcoin settings before building a mainnet transaction.</p>
+                  </div>
+                )}
+              </div>
+              <form onSubmit={addRecipient} className="space-y-3" autoComplete="off">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <label className="block space-y-1.5 text-xs text-muted-foreground">
+                    <span>Recipient address</span>
+                    <Input
+                      value={addressInput}
+                      onChange={(e) => setAddressInput(e.target.value)}
+                      placeholder="bc1…"
+                      className="bg-white/[0.05] border-white/10"
+                    />
+                  </label>
+                  <label className="block space-y-1.5 text-xs text-muted-foreground">
+                    <span>Amount (sats)</span>
+                    <Input
+                      type="text"
+                      inputMode="numeric"
+                      value={amountInput}
+                      onChange={(e) => setAmountInput(e.target.value)}
+                      placeholder="10000"
+                      className="bg-white/[0.05] border-white/10"
+                    />
+                  </label>
+                </div>
+                <div className="flex items-end gap-2">
+                  <Button type="submit" disabled={buildBusy || !addressInput.trim() || !Number.isSafeInteger(Number(amountInput)) || Number(amountInput) <= 0}>
+                    Add recipient
+                  </Button>
+                </div>
+              </form>
+              {recipients.length > 0 && (
+                <ul className="divide-y divide-white/[0.07]">
+                  {recipients.map((r, i) => (
+                    <li key={String(i)} className="py-2 first:pt-0 last:pb-0 flex items-center justify-between gap-2 flex-wrap">
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="num break-all font-mono text-sm text-foreground/85">{r.address}</div>
+                        <div className="num text-sm font-semibold text-foreground">{satsText(r.amountSats)}</div>
+                      </div>
+                      <Button type="button" variant="destructive" size="sm" onClick={() => removeRecipient(i)}>
+                        Remove
+                      </Button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {utxos.length > 0 && (
+                <details className="rounded-lg border border-white/10 bg-white/[0.02] p-3 space-y-2">
+                  <summary className="cursor-pointer text-xs font-medium text-foreground">Coin control</summary>
+                  <ul className="divide-y divide-white/[0.06] mt-2 space-y-1.5">
+                    {utxos.map((u) => (
+                      <li key={u.outpoint} className="flex items-center justify-between gap-2 flex-wrap text-xs">
+                        <label className="flex items-center gap-2 cursor-pointer select-none">
+                          <input
+                            type="checkbox"
+                            checked={isOutpointSelected(u.outpoint)}
+                            onChange={() => toggleOutpoint(u.outpoint)}
+                            className="rounded border-white/10 bg-white/[0.02] text-primary"
+                          />
+                          <span className="truncate">{u.outpoint}</span>
+                        </label>
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="num break-all font-mono text-foreground/85">{u.txid}:{u.vout}</div>
+                          <div className="num text-sm font-semibold text-foreground">{satsText(u.valueSats)}</div>
+                          <div className="text-[0.65rem] text-muted-foreground">{u.keychain} #{u.index}</div>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              )}
+              <div className="rounded-lg border border-white/10 bg-white/[0.02] p-3 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs text-muted-foreground">Fee rate (sat/vB)</span>
+                  <Button type="button" variant="outline" size="sm" onClick={() => setSelectedRate(null)}>
+                    Manual
+                  </Button>
+                </div>
+                {suggestedRates.length > 0 && (
+                  <div className="flex flex-wrap gap-2">
+                    {suggestedRates.map((rate) => (
+                      <Button
+                        key={`${rate.blocks}-${rate.satPerVb}`}
+                        type="button"
+                        size="sm"
+                        variant={selectedRate?.satPerVb === rate.satPerVb ? 'default' : 'outline'}
+                        onClick={() => setSelectedRate(rate)}
+                      >
+                        {rate.blocks} blocks · {rate.satPerVb} sat/vB
+                      </Button>
+                    ))}
+                  </div>
+                )}
+                <label className="block space-y-1 text-xs text-muted-foreground">
+                  <span>Or enter manually</span>
+                  <Input
+                    type="text"
+                    inputMode="numeric"
+                    value={feeRateInput}
+                    onChange={(e) => { setFeeRateInput(e.target.value); setSelectedRate(null) }}
+                    placeholder="5"
+                    className="bg-white/[0.05] border-white/10 w-24"
+                  />
+                </label>
+                <p className="text-[0.65rem] text-muted-foreground">
+                  {validFeeRate ? `${Math.round(feeRate)} sat/vB` : 'Enter a fee rate above.'}
+                </p>
+              </div>
+              <div className="flex items-end gap-2">
+                <Button type="button" variant="outline" disabled={buildBusy || !validRecipients || !validFeeRate || mainnetBlocked} onClick={() => setStage(null)}>
+                  Cancel
+                </Button>
+                <Button type="button" disabled={buildBusy || !validRecipients || !validFeeRate || mainnetBlocked} onClick={onBuild}>
+                  {buildBusy ? <Spinner className="size-4" /> : null}
+                  Build unsigned PSBT
+                </Button>
+              </div>
+              {error && <p className="text-sm text-[#f07a6a]" role="status">{error}</p>}
+            </>
+          ) : stage === 'review' ? (
+            <>
+              <div className="rounded-lg border border-[#3ddc7a]/20 bg-[#2ecc71]/[0.06] p-3 space-y-2 text-xs text-[#3ddc7a]">
+                <div className="flex items-start gap-2">
+                  <ShieldCheck className="size-4 shrink-0 mt-0.5" />
+                  <p>Review the transaction before signing. Do not broadcast until you have verified the signed PSBT.</p>
+                </div>
+                <div className="flex items-start gap-2">
+                  <AlertTriangle className="size-4 shrink-0 mt-0.5" />
+                  <p>Change is sent to a fresh internal address. Do not reuse addresses.</p>
+                </div>
+              </div>
+              <div className="space-y-3">
+                <div className="flex items-center justify-between gap-2 text-sm">
+                  <span className="text-muted-foreground">Network</span>
+                  <span className="text-foreground">{wallet.network}</span>
+                </div>
+                <div className="flex items-center justify-between gap-2 text-sm">
+                  <span className="text-muted-foreground">Reviewed transaction id</span>
+                  <span className="num break-all font-mono text-foreground/85">{draft?.txid ?? '—'}</span>
+                </div>
+                <div className="flex items-center justify-between gap-2 text-sm">
+                  <span className="text-muted-foreground">Fee</span>
+                  <span className="num font-semibold text-foreground">{draft ? satsText(draft.feeSats) : '—'}</span>
+                </div>
+                <div className="flex items-center justify-between gap-2 text-sm">
+                  <span className="text-muted-foreground">Fee rate</span>
+                  <span className="num font-semibold text-foreground">{draft ? `${draft.feeRateSatVb} sat/vB` : '—'}</span>
+                </div>
+              </div>
+              <ul className="divide-y divide-white/[0.07] max-h-60 overflow-y-auto">
+                {recipientOutputs.map((o) => (
+                  <li key={String(o.vout)} className="py-2 first:pt-0 last:pb-0 flex items-center justify-between gap-2 flex-wrap text-sm">
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="num break-all font-mono text-foreground/85">{o.address ?? '—'}</div>
+                      <div className="num font-semibold text-foreground">{satsText(o.amountSats)}</div>
+                    </div>
+                    <span className="text-[0.65rem] text-muted-foreground shrink-0">vout {o.vout}</span>
+                  </li>
+                ))}
+                {changeOutput && (
+                  <li className="py-2 flex items-center justify-between gap-2 flex-wrap text-sm">
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="num break-all font-mono text-foreground/85">{changeOutput.address ?? '—'}</div>
+                      <div className="num font-semibold text-foreground">{satsText(changeOutput.amountSats)}</div>
+                    </div>
+                    <span className="text-[0.65rem] text-muted-foreground shrink-0">change · vout {changeOutput.vout}</span>
+                  </li>
+                )}
+              </ul>
+              <div className="space-y-3">
+                <label className="block text-xs text-muted-foreground">Unsigned PSBT</label>
+                <textarea
+                  value={draft?.psbtBase64 ?? ''}
+                  readOnly
+      rows={4}
+      spellCheck={false}
+      placeholder="PSBT will appear here after build."
+      className={`${fieldClass} font-mono text-xs`}
+                />
+                <div className="flex flex-wrap gap-2">
+                  <Button type="button" size="sm" disabled={!draft} onClick={copyDraft}>
+                    <Copy className="size-3.5" />
+                    Copy PSBT
+                  </Button>
+                  <Button type="button" variant="outline" size="sm" disabled={!draft} onClick={downloadDraft}>
+                    <Download className="size-3.5" />
+                    Download PSBT
+                  </Button>
+                  <Button type="button" variant="outline" size="sm" disabled={!draft} onClick={onGenerateQr}>
+                    <Film className="size-3.5" />
+                    Show BBQr QR
+                  </Button>
+                </div>
+                {qrImageUrl && (
+                  <div className="rounded-lg border border-white/10 p-3 text-center">
+                    <img src={qrImageUrl} alt="BBQr PSBT QR" className="max-w-[220px] mx-auto" />
+                    <p className="text-[0.65rem] text-muted-foreground mt-2">{qrParts?.length ?? 0} QR part{qrParts?.length === 1 ? '' : 's'}</p>
+                  </div>
+                )}
+              </div>
+              <div className="flex items-end gap-2">
+                <Button type="button" variant="outline" onClick={() => setStage('compose')}>
+                  Back to compose
+                </Button>
+                <Button type="button" variant="outline" onClick={() => setStage('sign')}>
+                  I have signed this PSBT externally
+                </Button>
+              </div>
+              {error && <p className="text-sm text-[#f07a6a]" role="status">{error}</p>}
+            </>
+          ) : stage === 'sign' ? (
+            <>
+              <div className="rounded-lg border border-[#f2b54a]/20 bg-[#f2b54a]/[0.06] p-3 space-y-2 text-xs text-[#f7c66d]">
+                <div className="flex items-start gap-2">
+                  <AlertTriangle className="size-4 shrink-0 mt-0.5" />
+                  <p>Paste the signed PSBT returned by your hardware wallet or external signer. Do not share it with untrusted parties.</p>
+                </div>
+              </div>
+              <label className="block text-xs text-muted-foreground">Signed PSBT</label>
+              <textarea
+                value={signedPsbtBase64}
+                onChange={(e) => setSignedPsbtBase64(e.target.value.trim())}
+                rows={6}
+                spellCheck={false}
+                placeholder="cHNidP…"
+                className={`${fieldClass} font-mono text-xs`}
+              />
+              <div className="flex items-center gap-2 flex-wrap">
+                <label htmlFor="signed-psbt-file" className="flex items-center gap-2 cursor-pointer">
+                  <Button type="button" size="sm">
+                    <Upload className="size-3.5" />
+                    Import file
+                  </Button>
+                </label>
+                <input
+                  id="signed-psbt-file"
+                  type="file"
+                  accept=".psbt,.txt,.json"
+                  className="hidden"
+                  onChange={onSignedFile}
+                />
+                <Button type="button" variant="outline" size="sm" onClick={() => setScannerOpen(true)}>
+                  <Video className="size-3.5" />
+                  Scan signed PSBT QR
+                </Button>
+              </div>
+              <div className="flex items-end gap-2">
+                <Button type="button" variant="outline" onClick={() => setStage('review')}>
+                  Back to review
+                </Button>
+                <Button type="submit" disabled={verifyBusy || !draft || !signedPsbtBase64} onClick={onVerifySigned}>
+                  {verifyBusy ? <Spinner className="size-4" /> : <Check className="size-4" />}
+                  Verify signed PSBT
+                </Button>
+              </div>
+              {scannerOpen && (
+                <div className="mt-3 rounded-lg border border-white/10 bg-white/[0.02] p-3 space-y-2">
+                  <video
+                    ref={videoRef}
+                    autoPlay
+                    playsInline
+                    muted
+                    className="w-48 h-32 rounded-md border border-white/10 bg-black"
+                  />
+                  {scannerError && <p className="text-sm text-[#f07a6a]">{scannerError}</p>}
+                  <Button type="button" variant="outline" size="sm" onClick={() => setScannerOpen(false)}>
+                    Stop scanner
+                  </Button>
+                </div>
+              )}
+              {error && <p className="text-sm text-[#f07a6a]" role="status">{error}</p>}
+            </>
+          ) : stage === 'confirm' ? (
+            <>
+              <div className="rounded-lg border border-[#f2b54a]/20 bg-[#f2b54a]/[0.06] p-3 space-y-2 text-xs text-[#f7c66d]">
+                <div className="flex items-start gap-2">
+                  <AlertTriangle className="size-4 shrink-0 mt-0.5" />
+                  <p>Confirming will broadcast the signed transaction to the configured Esplora backend. It cannot be undone.</p>
+                </div>
+              </div>
+              <div className="space-y-3">
+                <div className="flex items-center justify-between gap-2 text-sm">
+                  <span className="text-muted-foreground">Transaction to broadcast</span>
+                  <span className="num break-all font-mono text-foreground/85">{draft?.txid ?? '—'}</span>
+                </div>
+                <div className="flex items-center justify-between gap-2 text-sm">
+                  <span className="text-muted-foreground">Fee</span>
+                  <span className="num font-semibold text-foreground">{draft ? satsText(draft.feeSats) : '—'}</span>
+                </div>
+              </div>
+              <div className="flex items-end gap-2">
+                <Button type="button" variant="outline" onClick={() => setStage('sign')}>
+                  Back to sign
+                </Button>
+                <Button type="button" disabled={broadcastBusy || !verified} onClick={onBroadcast}>
+                  {broadcastBusy ? <Spinner className="size-4" /> : null}
+                  Confirm broadcast
+                </Button>
+              </div>
+              {error && <p className="text-sm text-[#f07a6a]" role="status">{error}</p>}
+            </>
+          ) : (
+            <>
+              <div className="rounded-lg border border-[#3ddc7a]/20 bg-[#2ecc71]/[0.06] p-3 space-y-2 text-xs text-[#3ddc7a]">
+                <div className="flex items-start gap-2">
+                  <Check className="size-4 shrink-0 mt-0.5" />
+                  <p>Transaction broadcast accepted by the backend.</p>
+                </div>
+              </div>
+              <div className="space-y-3">
+                <div className="flex items-center justify-between gap-2 text-sm">
+                  <span className="text-muted-foreground">Broadcast transaction id</span>
+                  <span className="num break-all font-mono text-foreground/85">{draft?.txid ?? '—'}</span>
+                </div>
+                <div className="flex items-center justify-between gap-2 text-sm">
+                  <span className="text-muted-foreground">Fee</span>
+                  <span className="num font-semibold text-foreground">{draft ? satsText(draft.feeSats) : '—'}</span>
+                </div>
+              </div>
+              <div className="flex items-end gap-2">
+                <Button type="button" onClick={() => onOpenChange(false)}>
+                  Done
+                </Button>
+              </div>
+              {error && <p className="text-sm text-[#f07a6a]" role="status">{error}</p>}
+            </>
+          )}
+        </div>
+        <DialogFooter className="gap-2">
+          <Button type="button" variant="outline" disabled={buildBusy || verifyBusy || broadcastBusy} onClick={() => onOpenChange(false)}>
+            Close
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
 export function BitcoinView() {
   const wallets = s().bitcoin.wallets
   const [setupOpen, setSetupOpen] = useState(false)
+  const [sendOpen, setSendOpen] = useState(false)
   const [selectedId, setSelectedId] = useState<string | null>(wallets[0]?.id ?? null)
 
   useEffect(() => {
@@ -743,10 +1352,18 @@ export function BitcoinView() {
             spends.
           </p>
         </div>
-        <Button type="button" onClick={() => setSetupOpen(true)} className="shrink-0 self-start sm:self-auto">
-          <Plus className="size-4" />
-          Add wallet
-        </Button>
+        <div className="flex items-end gap-2 shrink-0 self-start sm:self-auto">
+          {activeId ? (
+            <Button type="button" onClick={() => setSendOpen(true)}>
+              <Bitcoin className="size-4" />
+              Send
+            </Button>
+          ) : null}
+          <Button type="button" onClick={() => setSetupOpen(true)} className="shrink-0 self-start sm:self-auto">
+            <Plus className="size-4" />
+            Add wallet
+          </Button>
+        </div>
       </header>
 
       <BackendSettingsCard />
@@ -805,6 +1422,9 @@ export function BitcoinView() {
       )}
 
       <AddWalletDialog open={setupOpen} onOpenChange={setSetupOpen} onCreated={(id) => setSelectedId(id)} />
+      {activeId && (
+        <SendDialog open={sendOpen} onOpenChange={setSendOpen} walletId={activeId} />
+      )}
     </motion.div>
   )
 }

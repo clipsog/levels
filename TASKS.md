@@ -68,7 +68,7 @@ Libraries: BDK only for transaction/fee/verify/broadcast; `bbqr@1.2.0` (exact) f
 - [x] Step 1: Network support (default new test wallet to signet), server-enforced `allowMainnetSend=false` setting, vault v6 with wallet broadcasts + v4/v5 migration
 - [x] Step 2: Fee estimates from configured Esplora + manual fee; BDK PSBT build with recipient validation, coin control + labels, fresh change; no default backend
 - [x] Step 3: BDK signed PSBT verification (matches unsigned PSBT, fully signed) + explicit-confirm broadcast + save txid/auto-label outputs; tests with throwaway test key and mocked Esplora
-- [ ] Step 4: Send UI (compose, review + privacy warnings, export file/base64/BBQr QR, import signed PSBT, confirm broadcast); exact-pinned QR deps
+- [x] Step 4: Send UI (compose, review + privacy warnings, export file/base64/BBQr QR, import signed PSBT, confirm broadcast); exact-pinned QR deps
 - [ ] Step 5: Direct USB/HID plan for Jade and BitBox02 documented only; full tests + build + summary
 
 ## Next steps (Month 1)

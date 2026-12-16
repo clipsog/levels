@@ -175,6 +175,65 @@ export async function broadcastBitcoinSend(
   return { txid }
 }
 
+export type BitcoinFeeRate = { blocks: number; satPerVb: number }
+
+export async function getBitcoinFeeEstimates(): Promise<{ rates?: BitcoinFeeRate[]; notConfigured?: boolean; error?: string }> {
+  const r = await api('GET', '/api/bitcoin/fee-estimates')
+  if (r.status !== 200) return { error: String(r.data.error ?? 'Could not load fee estimates.') }
+  if (r.data.ok === false) {
+    if (r.data.code === 'not-configured') return { notConfigured: true, error: String(r.data.error ?? 'No Bitcoin backend is configured.') }
+    return { error: String(r.data.error ?? 'Could not load fee estimates.') }
+  }
+  if (!Array.isArray(r.data.rates)) return { error: 'Fee estimates could not be read.' }
+  const rates: BitcoinFeeRate[] = []
+  for (const raw of r.data.rates) {
+    if (!raw || typeof raw !== 'object') continue
+    if (typeof raw.blocks !== 'number' || typeof raw.satPerVb !== 'number') continue
+    rates.push({ blocks: raw.blocks, satPerVb: raw.satPerVb })
+  }
+  if (!rates.length) return { error: 'No fee estimates were returned.' }
+  return { rates }
+}
+
+export async function buildBitcoinSend(
+  walletId: string,
+  input: { recipients: { address: string; amountSats: number }[]; selectedOutpoints?: string[] | null; feeRateSatVb?: number | null },
+): Promise<{ draft?: BitcoinSendDraft; error?: string }> {
+  const wallet = findWallet(walletId)
+  if (!wallet) return { error: 'That wallet is not in this vault.' }
+  if (!Array.isArray(input.recipients) || input.recipients.length === 0) return { error: 'Add at least one recipient.' }
+  for (const recipient of input.recipients) {
+    if (!recipient || typeof recipient.address !== 'string' || !recipient.address.trim()) return { error: 'Enter a valid recipient address.' }
+    if (!Number.isSafeInteger(recipient.amountSats) || recipient.amountSats <= 0) return { error: 'Enter an amount in sats greater than zero.' }
+  }
+  if (input.feeRateSatVb !== undefined && input.feeRateSatVb !== null && (!Number.isFinite(input.feeRateSatVb) || input.feeRateSatVb <= 0)) {
+    return { error: 'Enter a fee rate in sat/vB greater than zero.' }
+  }
+  const r = await api('POST', '/api/bitcoin/send/build', {
+    network: wallet.network,
+    descriptor: wallet.externalDescriptor,
+    changeDescriptor: wallet.internalDescriptor,
+    changesetJson: wallet.changesetJson || null,
+    recipients: input.recipients.map((recipient) => ({ address: recipient.address.trim(), amountSats: recipient.amountSats })),
+    selectedOutpoints: input.selectedOutpoints ?? null,
+    feeRateSatVb: input.feeRateSatVb ?? null,
+  })
+  const draftRaw = r.data.draft as unknown as BitcoinSendDraft
+  if (
+    r.status !== 200 ||
+    r.data.ok !== true ||
+    !draftRaw ||
+    typeof draftRaw.txid !== 'string' ||
+    typeof draftRaw.psbtBase64 !== 'string'
+  ) {
+    return { error: String(r.data.error ?? 'Could not build that transaction.') }
+  }
+  const draft = draftRaw
+  if (typeof draft.changesetJson === 'string') wallet.changesetJson = draft.changesetJson
+  commit()
+  return { draft }
+}
+
 function normalizeSettings(raw: Record<string, unknown>): BitcoinSettings {
   return {
     configured: raw.configured === true,
