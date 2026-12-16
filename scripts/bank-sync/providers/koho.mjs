@@ -611,6 +611,25 @@ export function savingsCardTitlesFor(entry) {
 }
 
 /**
+ * Navigate to an account page. Normally a direct goto of entry.url works. Some
+ * pages (KOHO Crypto) never paint after a direct goto — the shell mounts but
+ * React does not render the page content. In-app navigation from a page that
+ * does render (e.g. /transactions) renders it correctly, so an entry may set
+ * `navFrom` (a URL that paints) + `navLink` (the in-app nav link on it) to be
+ * reached by clicking the link instead. Returns nothing; navigation failures
+ * propagate to the caller.
+ */
+export async function gotoAccountPage(page, entry) {
+  if (entry?.navFrom && entry?.navLink) {
+    await page.goto(entry.navFrom, { waitUntil: 'domcontentloaded', timeout: 30_000 }); await page.waitForLoadState('networkidle', { timeout: 8_000 }).catch(() => {}); await page.waitForTimeout(1_500)
+    await page.locator(entry.navLink).first().click({ timeout: 10_000 })
+    await page.waitForLoadState('networkidle', { timeout: 8_000 }).catch(() => {}); await page.waitForTimeout(1_500)
+    return
+  }
+  await page.goto(entry.url, { waitUntil: 'domcontentloaded', timeout: 30_000 }); await page.waitForLoadState('networkidle', { timeout: 8_000 }).catch(() => {}); await page.waitForTimeout(1_500)
+}
+
+/**
  * Read one KOHO account page's balance (entry from selectors.accounts.pages):
  * visits entry.url and reads the balance card, anchored to entry.balanceAfter,
  * falling back to the DOM text and the Show-balance toggle. Returns
@@ -618,7 +637,7 @@ export function savingsCardTitlesFor(entry) {
  * Extracted verbatim from listAccounts so the provider can expose readBalance.
  */
 export async function readKohoBalance(page, entry) {
-  await page.goto(entry.url, { waitUntil: 'domcontentloaded', timeout: 30_000 }); await page.waitForLoadState('networkidle', { timeout: 8_000 }).catch(() => {}); await page.waitForTimeout(1_500)
+  await gotoAccountPage(page, entry)
   if (savingsCardTitlesFor(entry)) {
     return readSavingsBalance(page, entry)
   }
@@ -868,11 +887,17 @@ async function scrollToLoad(page, rowSelector, maxRounds = 12) {
   }
 }
 
-export async function fetchTransactions(page, selectors, account, activityUrl) {
+export async function fetchTransactions(page, selectors, account, activityUrl, entry = null) {
   if (!activityUrl) {
     throw new Error(`No activity URL for account ${account.id} — add activityUrl to its entry in accounts.pages in data/bank-sync/koho-selectors.json.`)
   }
-  await page.goto(activityUrl, { waitUntil: 'domcontentloaded', timeout: 30_000 }); await page.waitForLoadState('networkidle', { timeout: 8_000 }).catch(() => {}); await page.waitForTimeout(1_500)
+  // Same page, same rendering quirk: when the account is reached by in-app nav
+  // for its balance (see gotoAccountPage), reach it that way for activity too.
+  if (entry?.navFrom && entry?.navLink && entry.url === activityUrl) {
+    await gotoAccountPage(page, entry)
+  } else {
+    await page.goto(activityUrl, { waitUntil: 'domcontentloaded', timeout: 30_000 }); await page.waitForLoadState('networkidle', { timeout: 8_000 }).catch(() => {}); await page.waitForTimeout(1_500)
+  }
   try {
     await page.locator(selectors.transactions.row).first().waitFor({ timeout: 5_000 })
   } catch {
@@ -1193,7 +1218,7 @@ export const provider = {
   async readTransactions(page, account, { since } = {}) {
     const selectors = selectorsForRun()
     const entry = (selectors.accounts?.pages ?? []).find((p) => p.id === account.id)
-    const out = await fetchTransactions(page, selectors, account, entry?.activityUrl ?? account.activityUrl)
+    const out = await fetchTransactions(page, selectors, account, entry?.activityUrl ?? account.activityUrl, entry)
     if (!since) return out
     return { transactions: out.transactions.filter((t) => t.date >= since), skipped: out.skipped }
   },

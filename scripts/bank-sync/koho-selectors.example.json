@@ -25,10 +25,12 @@
     "url": "https://web.koho.ca/savings"
    },
    {
-    "_comment": "Crypto balance is the 'Crypto balance' header card (div.w-full.flex-1), read from the card text anchored to the label \u2014 confirmed by a probe run over /crypto; the 'My assets' rows are per-asset holdings, not the total.",
+    "_comment": "Crypto balance is the 'Crypto balance' header card (div.w-full.flex-1), read from the card text anchored to the label \u2014 confirmed by a probe run over /crypto; the 'My assets' rows are per-asset holdings, not the total. A direct goto of /crypto mounts only the shell (React never paints the page); reach it via in-app navigation from /transactions by clicking the nav link instead (navFrom + navLink) \u2014 that is how discover captured it.",
     "activityUrl": "https://web.koho.ca/crypto",
     "balance": "div.w-full.flex-1:has-text(\"Crypto balance\")",
     "balanceAfter": "Crypto balance",
+    "navFrom": "https://web.koho.ca/transactions",
+    "navLink": "a[href=\"/crypto\"]",
     "class": "investment",
     "id": "koho:crypto",
     "name": "Koho Crypto",

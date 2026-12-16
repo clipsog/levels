@@ -6,6 +6,8 @@ import {
   dedupeTransactions,
   DISCOVER_PATHS,
   extractBalance,
+  fetchTransactions,
+  gotoAccountPage,
   kohoCategory,
   listAccounts,
   normalizeKohoAccount,
@@ -732,6 +734,64 @@ test('readKohoBalance body-text fallback anchors to the label when rendered and 
   const entry = { id: 'koho:spending', name: 'Koho Spending', url: 'https://web.koho.ca/transactions', balance: 'div.rounded-12.bg-surface-default:has-text("Spendable balance")', balanceAfter: 'Spendable balance' }
   const { balance } = await readKohoBalance(page, entry)
   assert.equal(balance, 1234.56)
+})
+
+test('gotoAccountPage clicks the in-app nav link when navFrom/navLink are set; direct goto otherwise', async () => {
+  const calls = []
+  const page = {
+    goto: async (url) => { calls.push(['goto', url]) },
+    waitForLoadState: async () => {},
+    waitForTimeout: async () => {},
+    locator: (sel) => ({ first: () => ({ click: async () => { calls.push(['click', sel]) } }) }),
+  }
+  const entry = { id: 'koho:crypto', url: 'https://web.koho.ca/crypto', navFrom: 'https://web.koho.ca/transactions', navLink: 'a[href="/crypto"]' }
+  await gotoAccountPage(page, entry)
+  // Load a page that renders (/transactions) first, then click the in-app link —
+  // a direct goto of /crypto mounts only the shell and never paints.
+  assert.deepEqual(calls, [['goto', 'https://web.koho.ca/transactions'], ['click', 'a[href="/crypto"]']])
+  // No nav fields: plain direct goto of entry.url.
+  const direct = []
+  const page2 = { goto: async (url) => { direct.push(url) }, waitForLoadState: async () => {}, waitForTimeout: async () => {} }
+  await gotoAccountPage(page2, { url: 'https://web.koho.ca/transactions' })
+  assert.deepEqual(direct, ['https://web.koho.ca/transactions'])
+})
+
+test('readKohoBalance reaches a nav-only page via the in-app link and reads the anchored balance', async () => {
+  const calls = []
+  const page = {
+    goto: async (url) => { calls.push(['goto', url]) },
+    waitForLoadState: async () => {},
+    waitForTimeout: async () => {},
+    evaluate: async (fn, label) => (typeof label === 'string' ? true : undefined),
+    locator: (sel) => sel === 'a[href="/crypto"]'
+      ? { first: () => ({ click: async () => { calls.push(['click', sel]) } }) }
+      : { first: () => ({ innerText: async () => 'KOHO Crypto POWERED BY Crypto balance $42.00 7.814% all time' }) },
+  }
+  const entry = { id: 'koho:crypto', name: 'Koho Crypto', url: 'https://web.koho.ca/crypto', balance: 'div.w-full.flex-1:has-text("Crypto balance")', balanceAfter: 'Crypto balance', navFrom: 'https://web.koho.ca/transactions', navLink: 'a[href="/crypto"]' }
+  const { balance } = await readKohoBalance(page, entry)
+  assert.equal(balance, 42)
+  assert.deepEqual(calls, [['goto', 'https://web.koho.ca/transactions'], ['click', 'a[href="/crypto"]']])
+})
+
+test('fetchTransactions reaches a nav-only account page through the in-app link too', async () => {
+  const calls = []
+  const rowSel = 'button.rounded-8.group'
+  const page = {
+    goto: async (url) => { calls.push(['goto', url]) },
+    waitForLoadState: async () => {},
+    waitForTimeout: async () => {},
+    evaluate: async () => {},
+    locator: (sel) => ({
+      first: () => ({ click: async () => { calls.push(['click', sel]) }, waitFor: async () => {} }),
+      count: async () => 0,
+      nth: () => ({ innerText: async () => '' }),
+    }),
+  }
+  const entry = { id: 'koho:crypto', url: 'https://web.koho.ca/crypto', activityUrl: 'https://web.koho.ca/crypto', navFrom: 'https://web.koho.ca/transactions', navLink: 'a[href="/crypto"]' }
+  const out = await fetchTransactions(page, { transactions: { row: rowSel } }, { id: 'koho:crypto' }, entry.activityUrl, entry)
+  assert.equal(out.transactions.length, 0)
+  // Reached by nav, never a direct goto of /crypto.
+  assert.deepEqual(calls, [['goto', 'https://web.koho.ca/transactions'], ['click', 'a[href="/crypto"]']])
 })
 
 test('readSavingsBalance waits for the cards to paint before collecting', async () => {
