@@ -2,9 +2,13 @@
  * Plaid provider for the local bank sync (scripts/bank-sync/providers/plaid.mjs).
  * API-driven — no browser scraping. Uses the Plaid API (link/token/create,
  * item/public_token/exchange, accounts/get, transactions/sync) with credentials
- * and the access token stored in the macOS Keychain (service 'levels-plaid').
+ * and per-item access tokens stored in the macOS Keychain (service 'levels-plaid').
  * Environment defaults to Sandbox (PLAID_ENV). Never logs balances, account
  * numbers or credentials. Counts only.
+ *
+ * Multi-item: one access token per Plaid item_id, stored under
+ * 'access_token:<item_id>' with an index 'access_token:index'. Backward
+ * compatible with the legacy single 'access_token' account.
  *
  * The provider implements the standard bank-sync provider interface so it shows
  * up in GET /api/banks and can be run via `run.mjs --bank plaid`. The connect
@@ -28,11 +32,12 @@ import {
   deletePlaidCredentials,
   hasPlaidAccessToken,
   isPlaidConfigured,
+  getPlaidItemIds,
+  tokenAccount,
 } from '../keychain-plaid.mjs'
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
 const RUN_DIR = path.join(ROOT, 'data', 'bank-sync')
-const CURSOR_FILE = path.join(RUN_DIR, 'plaid-cursor.json')
 
 export const BANK = 'plaid'
 export const ID = 'plaid'
@@ -53,6 +58,12 @@ function baseUrl() {
 function plaidAccountId(plaidId) {
   return `plaid:${sha256Hex(String(plaidId)).slice(0, 16)}`
 }
+
+function cursorFileFor(itemId) {
+  return path.join(RUN_DIR, `plaid-cursor-${itemId}.json`)
+}
+
+const LEGACY_CURSOR_FILE = path.join(RUN_DIR, 'plaid-cursor.json')
 
 /** Call a Plaid API endpoint. client_id/secret come from the Keychain. */
 async function plaidApi(pathName, body, { fetchImpl = fetch } = {}) {
@@ -141,29 +152,32 @@ function normalizePlaidTransaction(tx, accountId) {
   })
 }
 
-/** Read the persisted sync cursor. */
-function readCursor() {
-  const c = readJsonFile(CURSOR_FILE)
+/** Read the persisted sync cursor for an item. */
+function readCursor(itemId) {
+  const file = itemId ? cursorFileFor(itemId) : LEGACY_CURSOR_FILE
+  const c = readJsonFile(file)
   return c && typeof c === 'object' && typeof c.cursor === 'string' ? c.cursor : null
 }
 
-/** Persist the sync cursor. */
-function writeCursor(cursor) {
-  atomicWriteJson(CURSOR_FILE, { cursor, updatedAt: new Date().toISOString() })
+/** Persist the sync cursor for an item. */
+function writeCursor(cursor, itemId) {
+  const file = itemId ? cursorFileFor(itemId) : LEGACY_CURSOR_FILE
+  atomicWriteJson(file, { cursor, updatedAt: new Date().toISOString() })
 }
 
-/** Clear the cursor (forces full resync on next sync). */
-function clearCursor() {
+/** Clear the cursor for an item (forces full resync on next sync). */
+function clearCursor(itemId) {
   try {
-    fs.unlinkSync(CURSOR_FILE)
+    const file = itemId ? cursorFileFor(itemId) : LEGACY_CURSOR_FILE
+    fs.unlinkSync(file)
   } catch {
     /* no cursor yet */
   }
 }
 
-/** Sync all transactions via /transactions/sync (paginated), grouped by canonical account id. */
-async function syncAllTransactions(accessToken, { fetchImpl = fetch } = {}) {
-  let cursor = readCursor()
+/** Sync all transactions via /transactions/sync (paginated) for one item. */
+async function syncAllTransactions(accessToken, itemId, { fetchImpl = fetch } = {}) {
+  let cursor = readCursor(itemId)
   const allTxs = []
   for (let page = 0; page < 25; page++) {
     const body = { access_token: accessToken }
@@ -176,9 +190,9 @@ async function syncAllTransactions(accessToken, { fetchImpl = fetch } = {}) {
     }
     if (!data.has_more) break
     cursor = data.next_cursor
-    writeCursor(cursor)
+    writeCursor(cursor, itemId)
   }
-  if (cursor) writeCursor(cursor)
+  if (cursor) writeCursor(cursor, itemId)
   // Group by canonical account id.
   const byAccount = new Map()
   for (const t of allTxs) {
@@ -186,10 +200,10 @@ async function syncAllTransactions(accessToken, { fetchImpl = fetch } = {}) {
     list.push(t)
     byAccount.set(t.accountId, list)
   }
-  return { accessToken, transactions: byAccount }
+  return { accessToken, itemId, transactions: byAccount }
 }
 
-// Per-run cache: sync once, reuse for every account in the same run.
+// Per-run cache: sync once per item, reuse for every account in the same run.
 let syncCache = null
 
 export async function isLoggedIn(_page) {
@@ -207,41 +221,83 @@ export async function ensureLogin(_page, { headed = false } = {}) {
   throw new Error(`NEEDS_SIGNIN: ${msg} Plaid Link is opened from the app, not from this runner.`)
 }
 
+/** Resolve the access token(s) to use: per-item tokens, or legacy single token. */
+async function resolveAccessTokens() {
+  const ids = await getPlaidItemIds()
+  if (ids.length > 0) {
+    const tokens = {}
+    for (const id of ids) {
+      const token = await getPlaidAccessToken(id)
+      if (token) tokens[id] = token
+    }
+    return { mode: 'multi', tokens }
+  }
+  const legacy = await getPlaidAccessToken()
+  return legacy ? { mode: 'legacy', tokens: { '__legacy__': legacy } } : { mode: 'none', tokens: {} }
+}
+
 export async function listAccounts(_page, { fetchImpl = fetch } = {}) {
-  const accessToken = await getPlaidAccessToken()
-  const data = await plaidApi('/accounts/get', { access_token: accessToken }, { fetchImpl })
-  const institutionName = data.institution?.name ?? 'Plaid'
+  const resolved = await resolveAccessTokens()
+  if (resolved.mode === 'none') return { accounts: [], txOnly: [], skipped: 0 }
+
   const accounts = []
   const txOnly = []
   const usedIds = new Set()
-  for (let i = 0; i < (data.accounts ?? []).length; i++) {
-    const acc = normalizePlaidAccount(data.accounts[i], institutionName, i, usedIds)
-    if (acc) accounts.push(acc)
-    else txOnly.push({ id: `plaid:unknown-${i}`, name: String(data.accounts[i]?.name ?? 'Account'), reason: 'balance-unreadable' })
+
+  for (const [itemId, accessToken] of Object.entries(resolved.tokens)) {
+    try {
+      const data = await plaidApi('/accounts/get', { access_token: accessToken }, { fetchImpl })
+      const institutionName = data.institution?.name ?? 'Plaid'
+      for (let i = 0; i < (data.accounts ?? []).length; i++) {
+        const acc = normalizePlaidAccount(data.accounts[i], institutionName, i, usedIds)
+        if (acc) accounts.push(acc)
+        else txOnly.push({ id: `plaid:unknown-${i}`, name: String(data.accounts[i]?.name ?? 'Account'), reason: 'balance-unreadable' })
+      }
+    } catch {
+      // Item may need re-auth; skip it and continue with others.
+    }
   }
+
   syncCache = null // fresh run: sync transactions on first readTransactions call
   return { accounts, txOnly, skipped: 0 }
 }
 
 export async function readBalance(_page, account, { fetchImpl = fetch } = {}) {
-  const accessToken = await getPlaidAccessToken()
-  const data = await plaidApi('/accounts/get', { access_token: accessToken }, { fetchImpl })
-  const acc = (data.accounts ?? []).find((a) => plaidAccountId(a.account_id) === account.id)
-  if (!acc) return null
-  const balances = acc.balances ?? {}
-  return typeof balances.current === 'number' ? balances.current : null
+  const resolved = await resolveAccessTokens()
+  if (resolved.mode === 'none') return null
+
+  for (const [itemId, accessToken] of Object.entries(resolved.tokens)) {
+    try {
+      const data = await plaidApi('/accounts/get', { access_token: accessToken }, { fetchImpl })
+      const acc = (data.accounts ?? []).find((a) => plaidAccountId(a.account_id) === account.id)
+      if (acc) {
+        const balances = acc.balances ?? {}
+        return typeof balances.current === 'number' ? balances.current : null
+      }
+    } catch {
+      // continue
+    }
+  }
+  return null
 }
 
 export async function readTransactions(_page, account, { since } = {}, { fetchImpl = fetch } = {}) {
-  const accessToken = await getPlaidAccessToken()
-  if (!syncCache || syncCache.accessToken !== accessToken) {
-    syncCache = await syncAllTransactions(accessToken, { fetchImpl })
+  const resolved = await resolveAccessTokens()
+  if (resolved.mode === 'none') return { transactions: [], skipped: 0 }
+
+  let allTxs = []
+  for (const [itemId, accessToken] of Object.entries(resolved.tokens)) {
+    if (!syncCache || syncCache.accessToken !== accessToken || syncCache.itemId !== itemId) {
+      syncCache = await syncAllTransactions(accessToken, itemId, { fetchImpl })
+    }
+    const txs = syncCache.transactions.get(account.id) ?? []
+    allTxs = allTxs.concat(txs)
   }
-  const txs = syncCache.transactions.get(account.id) ?? []
+
   if (since) {
-    return { transactions: txs.filter((t) => t.date >= since), skipped: 0 }
+    return { transactions: allTxs.filter((t) => t.date >= since), skipped: 0 }
   }
-  return { transactions: txs, skipped: 0 }
+  return { transactions: allTxs, skipped: 0 }
 }
 
 export function dedupeTransactions(txs) {
@@ -290,21 +346,26 @@ export function buildPayload({ accounts, transactions, windowFrom, windowTo, syn
 
 /* ---------- connect-flow helpers (used by server routes) ---------- */
 
-/** Create a Plaid Link token. Returns { link_token }. */
-export async function createLinkToken({ fetchImpl = fetch } = {}) {
+/** Create a Plaid Link token. itemId optional: if given, creates an update-mode
+ * link token for reconnecting that item. Returns { link_token }. */
+export async function createLinkToken({ itemId, fetchImpl = fetch } = {}) {
   const creds = await getPlaidCredentials()
   if (!creds) {
     const err = new Error('PLAID_NOT_CONFIGURED')
     err.code = 'PLAID_NOT_CONFIGURED'
     throw err
   }
-  const data = await plaidApi('/link/token/create', {
+  const body = {
     client_name: 'Levels',
     user: { client_user_id: 'levels-user' },
     products: ['transactions'],
     country_codes: ['US', 'CA'],
     language: 'en',
-  }, { fetchImpl })
+  }
+  if (itemId) {
+    body.access_token = await getPlaidAccessToken(itemId)
+  }
+  const data = await plaidApi('/link/token/create', body, { fetchImpl })
   return { link_token: data.link_token }
 }
 
@@ -312,15 +373,17 @@ export async function createLinkToken({ fetchImpl = fetch } = {}) {
 export async function exchangePublicToken(publicToken, { fetchImpl = fetch } = {}) {
   const data = await plaidApi('/item/public_token/exchange', { public_token: publicToken }, { fetchImpl })
   const accessToken = data.access_token
-  await setPlaidAccessToken(accessToken)
+  const itemId = data.item_id
+  await setPlaidAccessToken(accessToken, itemId)
   syncCache = null
-  clearCursor() // new item: start with a full sync
-  return { access_token: accessToken, item_id: data.item_id }
+  clearCursor(itemId) // new item: start with a full sync
+  return { access_token: accessToken, item_id: itemId }
 }
 
-/** Remove the Plaid item and clear the stored access token. */
-export async function removeItem({ fetchImpl = fetch } = {}) {
-  const accessToken = await getPlaidAccessToken()
+/** Remove one Plaid item and clear its stored access token. itemId optional;
+ * if omitted, removes the legacy single token. */
+export async function removeItem(itemId, { fetchImpl = fetch } = {}) {
+  const accessToken = await getPlaidAccessToken(itemId)
   if (accessToken) {
     try {
       await plaidApi('/item/remove', { access_token: accessToken }, { fetchImpl })
@@ -328,17 +391,37 @@ export async function removeItem({ fetchImpl = fetch } = {}) {
       /* item may already be removed — still clear local state */
     }
   }
-  await deletePlaidAccessToken()
+  await deletePlaidAccessToken(itemId)
   syncCache = null
-  clearCursor()
+  clearCursor(itemId)
 }
 
-/** Get the current sync status: configured, connected, cursor state. */
+/** Check whether any cursor file exists (legacy or per-item). */
+async function hasAnyCursor() {
+  try {
+    fs.accessSync(LEGACY_CURSOR_FILE)
+    return true
+  } catch {
+    /* no legacy cursor */
+  }
+  try {
+    const { readdirSync } = await import('node:fs')
+    for (const name of readdirSync(RUN_DIR)) {
+      if (name.startsWith('plaid-cursor-') && name.endsWith('.json')) return true
+    }
+  } catch {
+    /* RUN_DIR may not exist yet */
+  }
+  return false
+}
+
+/** Get the current sync status: configured, connected items, cursor state. */
 export async function status() {
   const configured = await isPlaidConfigured()
-  const connected = await hasPlaidAccessToken()
-  const cursor = readCursor()
-  return { configured, connected, hasCursor: !!cursor }
+  const resolved = await resolveAccessTokens()
+  const connected = resolved.mode !== 'none' && Object.keys(resolved.tokens).length > 0
+  const itemIds = resolved.mode === 'multi' ? await getPlaidItemIds() : (resolved.mode === 'legacy' ? ['legacy'] : [])
+  return { configured, connected, itemIds, hasCursor: await hasAnyCursor() }
 }
 
 /** Standard provider interface (default export) so Plaid registers with the provider registry. */

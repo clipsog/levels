@@ -108,6 +108,7 @@ export type PlaidStatus = {
   configured: boolean
   connected: boolean
   hasCursor: boolean
+  itemIds: string[]
 }
 
 export type PlaidLinkToken = {
@@ -157,9 +158,9 @@ export async function syncPlaid(): Promise<PlaidSyncResult | null> {
   return r.status === 200 ? (r.data as PlaidSyncResult) : null
 }
 
-/** Disconnect Plaid: remove the item, clear the access token, optionally remove linked data. */
-export async function disconnectPlaid(removeData: boolean): Promise<string | null> {
-  const r = await call('DELETE', '/api/plaid', { removeData })
+/** Disconnect Plaid: remove the item (or one item_id) and clear the access token. */
+export async function disconnectPlaid(removeData?: boolean, itemId?: string): Promise<string | null> {
+  const r = await call('DELETE', '/api/plaid', { removeData, item_id: itemId })
   return runError(r)
 }
 

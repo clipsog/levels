@@ -1,7 +1,12 @@
 /**
  * macOS Keychain helpers for Plaid credentials.
- * Service: 'levels-plaid'. Account names: 'client_id', 'secret', 'access_token'.
+ * Service: 'levels-plaid'. Account names: 'client_id', 'secret', 'access_token[:item_id]', 'access_token:index'.
  * Uses the `security` CLI. Never stores credentials in repo, .env, SQLite, JSON, or logs.
+ *
+ * Multi-item support: one access token per Plaid item_id, stored under
+ * 'access_token:<item_id>'. An index item 'access_token:index' holds a JSON array
+ * of item_ids. Backward compatible: the legacy 'access_token' account (single
+ * item) is still read if no multi-item index exists.
  */
 import { spawn } from 'node:child_process'
 
@@ -10,6 +15,7 @@ export function __setSpawnFn(fn) { spawnFn = fn }
 export function __resetSpawnFn() { spawnFn = spawn }
 
 const SERVICE = 'levels-plaid'
+const INDEX_ACCOUNT = 'access_token:index'
 
 /** Add or update a generic password item (password fed via stdin, never argv). */
 function addItem(account, password) {
@@ -77,11 +83,60 @@ export async function deletePlaidCredentials() {
   await delItem('secret')
 }
 
-export function getPlaidAccessToken() { return findItem('access_token') }
-export function setPlaidAccessToken(token) { return addItem('access_token', token) }
-export function deletePlaidAccessToken() { return delItem('access_token') }
+/** Read all stored item_ids from the index. Returns [] if none. */
+export async function getPlaidItemIds() {
+  const raw = await findItem(INDEX_ACCOUNT)
+  if (!raw) return []
+  try {
+    const arr = JSON.parse(raw)
+    return Array.isArray(arr) ? arr.filter(Boolean).map(String) : []
+  } catch {
+    return []
+  }
+}
+
+/** Persist the item_id index as JSON. */
+async function setPlaidItemIds(itemIds) {
+  return addItem(INDEX_ACCOUNT, JSON.stringify(itemIds))
+}
+
+/** Token account name for an item_id. */
+function tokenAccount(itemId) { return `access_token:${itemId}` }
+
+/** Get a single access token for an item_id. */
+export function getPlaidAccessToken(itemId) {
+  if (itemId) return findItem(tokenAccount(itemId))
+  // Backward compat: legacy single token
+  return findItem('access_token')
+}
+
+/** Store an access token for an item_id and update the index. */
+export async function setPlaidAccessToken(token, itemId) {
+  if (itemId) {
+    await addItem(tokenAccount(itemId), token)
+    const ids = await getPlaidItemIds()
+    if (!ids.includes(itemId)) {
+      await setPlaidItemIds([...ids, itemId])
+    }
+  } else {
+    await addItem('access_token', token)
+  }
+}
+
+/** Delete the access token for an item_id and update the index. */
+export async function deletePlaidAccessToken(itemId) {
+  if (itemId) {
+    await delItem(tokenAccount(itemId))
+    const ids = await getPlaidItemIds()
+    await setPlaidItemIds(ids.filter((i) => i !== itemId))
+  } else {
+    await delItem('access_token')
+  }
+}
 
 export async function hasPlaidAccessToken() {
+  const ids = await getPlaidItemIds()
+  if (ids.length > 0) return true
   const token = await getPlaidAccessToken()
   return !!token
 }
@@ -90,3 +145,5 @@ export async function isPlaidConfigured() {
   const creds = await getPlaidCredentials()
   return !!creds
 }
+
+export { tokenAccount }

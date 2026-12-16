@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react'
-import { Plus, RefreshCw, Unplug, Key, User, Eye, EyeOff, Loader2 } from 'lucide-react'
-import { connectBank, disconnectBank, syncBank, type BankInfo, fetchKeychainStatus, saveKeychainCredentials, deleteKeychainCredentials, type KeychainStatus, submitTwofaCode } from '@/banks'
+import { Plus, RefreshCw, Unplug, Key, User, Eye, EyeOff, Loader2, CreditCard } from 'lucide-react'
+import { connectBank, disconnectBank, syncBank, type BankInfo, fetchKeychainStatus, saveKeychainCredentials, deleteKeychainCredentials, type KeychainStatus, submitTwofaCode, fetchPlaidStatus, createPlaidLinkToken, exchangePlaidPublicToken, syncPlaid, disconnectPlaid, type PlaidStatus } from '@/banks'
 import { BankMonogram, BetaBadge, useBanks } from '@/components/BankBits'
 import { Button } from '@/components/obsidian/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/obsidian/card'
@@ -25,6 +25,14 @@ export function ConnectedBanks({ onConnect }: { onConnect: () => void }) {
   const [twofaCode, setTwofaCodeState] = useState('')
   const [twofaBusy, setTwofaBusy] = useState(false)
   const twofaCodeRef = useRef('')
+
+  /* ---------- Plaid Link state ---------- */
+  const [plaidStatusData, setPlaidStatusData] = useState<PlaidStatus | null>(null)
+  const [plaidBusy, setPlaidBusy] = useState(false)
+  const [plaidMsg, setPlaidMsg] = useState('')
+  const [plaidError, setPlaidError] = useState('')
+  const plaidScriptLoaded = useRef(false)
+  const plaidHandlerRef = useRef<any>(null)
   const l = linked()
   const anyRunning = !!banks?.some((b) => b.running)
   const list = (banks ?? []).filter((b) => b.connected || b.needsSignIn || b.running || b.hasProfile)
@@ -98,6 +106,20 @@ export function ConnectedBanks({ onConnect }: { onConnect: () => void }) {
       stop = true
     }
   }, [twofaDialog])
+
+  /* ---------- Plaid status ---------- */
+  async function loadPlaidStatus() {
+    try {
+      const st = await fetchPlaidStatus()
+      setPlaidStatusData(st)
+    } catch {
+      /* ignore — status stays null */
+    }
+  }
+
+  useEffect(() => {
+    void loadPlaidStatus()
+  }, [refresh])
 
   async function onDisconnect() {
     if (!confirming) return
@@ -178,6 +200,89 @@ export function ConnectedBanks({ onConnect }: { onConnect: () => void }) {
       // Keep the dialog open until the runner consumes it (the watcher above
       // closes it); refresh bank status in the meantime.
       await refresh()
+    }
+  }
+
+  /* ---------- Plaid Link ---------- */
+  async function loadPlaidLinkScript() {
+    if (plaidScriptLoaded.current) return
+    return new Promise<void>((resolve, reject) => {
+      const existing = document.getElementById('plaid-link-script')
+      if (existing) { plaidScriptLoaded.current = true; resolve(); return }
+      const script = document.createElement('script')
+      script.id = 'plaid-link-script'
+      script.src = 'https://cdn.plaid.com/link/v2/stable/link-initialize.js'
+      script.onload = () => { plaidScriptLoaded.current = true; resolve() }
+      script.onerror = () => reject(new Error('Failed to load Plaid Link from CDN.'))
+      document.head.appendChild(script)
+    })
+  }
+
+  async function connectPlaid() {
+    setPlaidMsg('')
+    setPlaidError('')
+    try {
+      await loadPlaidLinkScript()
+      const r = await createPlaidLinkToken()
+      if (!r || !r.link_token) throw new Error('Failed to create Plaid Link token.')
+      // @ts-ignore — Plaid is loaded from CDN, not a module.
+      const Plaid = (window as any).Plaid
+      if (!Plaid) throw new Error('Plaid Link library not available.')
+      const handler = Plaid.create({
+        token: r.link_token,
+        onSuccess: async (publicToken: string, metadata: any) => {
+          setPlaidBusy(true)
+          try {
+            const out = await exchangePlaidPublicToken(publicToken)
+            if (!out || !out.access_token) throw new Error('Failed to exchange Plaid public token.')
+            setPlaidMsg(`Connected: ${metadata?.institution?.name ?? 'Plaid institution'}`)
+            await syncPlaid()
+            await refresh()
+            await loadPlaidStatus()
+          } catch (err: any) {
+            setPlaidError(err.message || 'Exchange or sync failed.')
+          } finally {
+            setPlaidBusy(false)
+          }
+        },
+        onExit: (err: any, _metadata: any) => {
+          if (err) {
+            const code = err.error_code || ''
+            const msg = err.error_message || ''
+            if (code === 'INSTITUTION_NOT_SUPPORTED') {
+              setPlaidError('This institution is not supported by Plaid in Sandbox mode.')
+            } else if (code === 'ITEM_LOGIN_REQUIRED') {
+              setPlaidError('Item requires re-auth. Click Connect again to re-link.')
+            } else {
+              setPlaidError(msg || 'Plaid Link closed.')
+            }
+          }
+        },
+        onEvent: (_eventName: any) => {
+          // no-op: events handled via onSuccess/onExit
+        },
+      })
+      plaidHandlerRef.current = handler
+      handler.open()
+    } catch (err: any) {
+      setPlaidError(err.message || 'Plaid connect failed.')
+    }
+  }
+
+  async function disconnectPlaidItem(itemId?: string) {
+    setPlaidBusy(true)
+    setPlaidError('')
+    try {
+      const err = await disconnectPlaid(false, itemId)
+      if (err) {
+        setPlaidError(err)
+      } else {
+        setPlaidMsg('Plaid item disconnected.')
+        await refresh()
+        await loadPlaidStatus()
+      }
+    } finally {
+      setPlaidBusy(false)
     }
   }
 
@@ -296,8 +401,76 @@ export function ConnectedBanks({ onConnect }: { onConnect: () => void }) {
                 )}
               </li>
             )
-          })}
+          }          )}
         </ul>
+
+        {/* ---------- Plaid Link connect section ---------- */}
+        <div className="pt-4 border-t border-white/[0.07]">
+          <div className="flex items-center justify-between gap-3 mb-3">
+            <div>
+              <CardTitle className="text-sm">Plaid connections</CardTitle>
+              <CardDescription className="text-xs mt-0.5">
+                Connect bank accounts via Plaid Link (read-only). {plaidStatusData?.configured ? '' : 'Plaid not configured — add client_id/secret to the macOS Keychain (service levels-plaid).'}
+              </CardDescription>
+            </div>
+            {!plaidStatusData?.configured ? null : (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={plaidBusy}
+                onClick={connectPlaid}
+                className="shrink-0"
+              >
+                {plaidBusy ? <Loader2 className="size-3.5 animate-spin" /> : <CreditCard className="size-3.5" />}
+                <span className="ml-1">Connect bank with Plaid</span>
+              </Button>
+            )}
+          </div>
+
+          {plaidError && (
+            <p className="mb-2 text-sm text-[#f07a6a]" role="status">{plaidError}</p>
+          )}
+          {plaidMsg && (
+            <p className="mb-2 text-sm text-[#3ddc7a]" role="status">{plaidMsg}</p>
+          )}
+
+          {!plaidStatusData && (
+            <p className="text-sm text-muted-foreground">Loading Plaid status…</p>
+          )}
+          {plaidStatusData && !plaidStatusData.configured && (
+            <p className="text-sm text-muted-foreground">
+              Not configured. Add Plaid client_id and secret to the macOS Keychain (service <code className="text-xs bg-white/[0.05] px-1 rounded">levels-plaid</code>), then restart Levels.
+            </p>
+          )}
+          {plaidStatusData && plaidStatusData.configured && plaidStatusData.itemIds && plaidStatusData.itemIds.length > 0 && (
+            <ul className="divide-y divide-white/[0.07] mt-2">
+              {plaidStatusData.itemIds.map((itemId) => (
+                <li key={itemId} className="py-2 flex items-center justify-between gap-3">
+                  <div className="min-w-0 flex-1">
+                    <div className="text-sm text-foreground truncate">Plaid item {itemId.slice(0, 8)}…</div>
+                    <div className="text-xs text-muted-foreground">Synced via Plaid API</div>
+                  </div>
+                  <Button
+                    type="button"
+                    size="icon-sm"
+                    variant="ghost"
+                    disabled={plaidBusy}
+                    onClick={() => void disconnectPlaidItem(itemId)}
+                    className="text-muted-foreground hover:text-[#f07a6a]"
+                  >
+                    <Unplug className="size-3.5" />
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          )}
+          {plaidStatusData && plaidStatusData.configured && plaidStatusData.itemIds && plaidStatusData.itemIds.length === 0 && (
+            <p className="text-sm text-muted-foreground">
+              Configured but no items connected yet. Click "Connect bank with Plaid" to add one.
+            </p>
+          )}
+        </div>
       </CardContent>
 
       <Dialog

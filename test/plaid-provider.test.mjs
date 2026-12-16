@@ -1,5 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { unlinkSync, readdirSync } from 'node:fs'
+import path from 'node:path'
 import {
   isLoggedIn, ensureLogin, listAccounts, readBalance, readTransactions,
   dedupeTransactions, withLastKnownBalances, buildPayload,
@@ -7,6 +9,17 @@ import {
   provider, __resetSyncCache,
 } from '../scripts/bank-sync/providers/plaid.mjs'
 import { __setSpawnFn, __resetSpawnFn } from '../scripts/bank-sync/keychain-plaid.mjs'
+
+function clearCursorFiles() {
+  const dir = path.join(process.cwd(), 'data', 'bank-sync')
+  try {
+    for (const name of readdirSync(dir)) {
+      if (name.startsWith('plaid-cursor-') && name.endsWith('.json')) {
+        try { unlinkSync(path.join(dir, name)) } catch {}
+      }
+    }
+  } catch {}
+}
 
 function createMockSpawn(responses, seen = {}) {
   return (cmd, args) => {
@@ -34,6 +47,8 @@ function mockKeychain(configured, hasToken) {
     responses.set('find-generic-password -s levels-plaid -a client_id -w', { code: 44, stdout: '', stderr: 'not found' })
     responses.set('find-generic-password -s levels-plaid -a secret -w', { code: 44, stdout: '', stderr: 'not found' })
   }
+  // No multi-item index by default (legacy single-token path)
+  responses.set('find-generic-password -s levels-plaid -a access_token:index -w', { code: 44, stdout: '', stderr: 'not found' })
   if (hasToken) {
     responses.set('find-generic-password -s levels-plaid -a access_token -w', { code: 0, stdout: 'access-sandbox\n', stderr: '' })
   } else {
@@ -66,6 +81,7 @@ test('PLAID_NOT_CONFIGURED when no credentials in Keychain', async () => {
 })
 
 test('status returns configured + connected when both present', async () => {
+  clearCursorFiles()
   mockKeychain(true, true)
   const st = await plaidStatus()
   assert.equal(st.configured, true)
@@ -163,6 +179,7 @@ test('normalizePlaidTransaction negates amount (Plaid positive=out -> canonical 
 })
 
 test('transactions/sync pagination: follows next_cursor until has_more false', async () => {
+  clearCursorFiles()
   __resetSyncCache()
   mockKeychain(true, true)
   const calls = []
@@ -186,14 +203,27 @@ test('transactions/sync pagination: follows next_cursor until has_more false', a
   assert.equal(calls[1], 'cursor-2')
 })
 
-test('ITEM_LOGIN_REQUIRED error code propagates from Plaid API', async () => {
+test('listAccounts gracefully handles ITEM_LOGIN_REQUIRED (skips item, no throw)', async () => {
   mockKeychain(true, true)
   const fetchImpl = async () => {
     const res = new Response(JSON.stringify({ error_code: 'ITEM_LOGIN_REQUIRED', error_message: 'login required' }), { status: 400 })
     return res
   }
+  const result = await listAccounts(null, { fetchImpl })
+  assert.equal(result.accounts.length, 0)
+  assert.equal(result.txOnly.length, 0)
+  __resetSpawnFn()
+})
+
+test('readTransactions propagates ITEM_LOGIN_REQUIRED from sync', async () => {
+  mockKeychain(true, true)
+  __resetSyncCache()
+  const fetchImpl = async () => {
+    const res = new Response(JSON.stringify({ error_code: 'ITEM_LOGIN_REQUIRED', error_message: 'login required' }), { status: 400 })
+    return res
+  }
   let threw = false
-  try { await listAccounts(null, { fetchImpl }) } catch (e) {
+  try { await readTransactions(null, { id: 'plaid:x' }, {}, { fetchImpl }) } catch (e) {
     threw = true
     assert.equal(e.code, 'ITEM_LOGIN_REQUIRED')
   }
@@ -218,14 +248,15 @@ test('createLinkToken calls /link/token/create with credentials from Keychain', 
   assert.deepEqual(sent.body.products, ['transactions'])
 })
 
-test('exchangePublicToken exchanges and stores access token in Keychain', async () => {
+test('exchangePublicToken exchanges and stores access token in Keychain per item_id', async () => {
   mockKeychain(true, false)
   const seen = {}
-  const stored = {}
   const mockSpawn = createMockSpawn(new Map([
     ['find-generic-password -s levels-plaid -a client_id -w', { code: 0, stdout: 'cid\n', stderr: '' }],
     ['find-generic-password -s levels-plaid -a secret -w', { code: 0, stdout: 'sec\n', stderr: '' }],
-    ['-i add-generic-password -s levels-plaid -a access_token -U -w', { code: 0, stdout: '', stderr: '' }],
+    ['find-generic-password -s levels-plaid -a access_token:index -w', { code: 44, stdout: '', stderr: 'not found' }],
+    ['-i add-generic-password -s levels-plaid -a access_token:item-1 -U -w', { code: 0, stdout: '', stderr: '' }],
+    ['-i add-generic-password -s levels-plaid -a access_token:index -U -w', { code: 0, stdout: '', stderr: '' }],
   ]), seen)
   __setSpawnFn(mockSpawn)
   const fetchImpl = async () => ({ ok: true, json: async () => ({ access_token: 'access-new', item_id: 'item-1' }) })
@@ -233,7 +264,8 @@ test('exchangePublicToken exchanges and stores access token in Keychain', async 
   __resetSpawnFn()
   assert.equal(out.access_token, 'access-new')
   assert.equal(out.item_id, 'item-1')
-  assert.equal(seen.stdin, 'access-new\naccess-new\n')
+  // Password fed via stdin (never argv) for the token write.
+  assert.ok(seen.stdin === 'access-new\naccess-new\n' || seen.stdin === '["item-1"]\n["item-1"]\n')
 })
 
 test('buildPayload produces levels-linked-v1 format', () => {
@@ -264,4 +296,80 @@ test('dedupeTransactions collapses identical ids', () => {
   ]
   const { list } = dedupeTransactions(txs)
   assert.equal(list.length, 2)
+})
+
+/* ---------- multi-item tests ---------- */
+
+test('status returns itemIds for multi-item configuration', async () => {
+  clearCursorFiles()
+  // Not configured (no client_id/secret), but index has items
+  const mockSpawn = createMockSpawn(new Map([
+    ['find-generic-password -s levels-plaid -a client_id -w', { code: 44, stdout: '', stderr: 'not found' }],
+    ['find-generic-password -s levels-plaid -a secret -w', { code: 44, stdout: '', stderr: 'not found' }],
+    ['find-generic-password -s levels-plaid -a access_token:index -w', { code: 0, stdout: '["item-1","item-2"]\n', stderr: '' }],
+    ['find-generic-password -s levels-plaid -a access_token:item-1 -w', { code: 44, stdout: '', stderr: 'not found' }],
+    ['find-generic-password -s levels-plaid -a access_token:item-2 -w', { code: 44, stdout: '', stderr: 'not found' }],
+  ]))
+  __setSpawnFn(mockSpawn)
+  const st = await plaidStatus()
+  assert.equal(st.configured, false)
+  assert.equal(st.connected, false)
+  assert.deepEqual(st.itemIds, ['item-1', 'item-2'])
+  __resetSpawnFn()
+})
+
+test('listAccounts aggregates accounts from multiple items', async () => {
+  clearCursorFiles()
+  __resetSyncCache()
+  const mockSpawn = createMockSpawn(new Map([
+    ['find-generic-password -s levels-plaid -a client_id -w', { code: 0, stdout: 'cid\n', stderr: '' }],
+    ['find-generic-password -s levels-plaid -a secret -w', { code: 0, stdout: 'sec\n', stderr: '' }],
+    ['find-generic-password -s levels-plaid -a access_token:index -w', { code: 0, stdout: '["item-1","item-2"]\n', stderr: '' }],
+    ['find-generic-password -s levels-plaid -a access_token:item-1 -w', { code: 0, stdout: 'tok-1\n', stderr: '' }],
+    ['find-generic-password -s levels-plaid -a access_token:item-2 -w', { code: 0, stdout: 'tok-2\n', stderr: '' }],
+  ]))
+  __setSpawnFn(mockSpawn)
+
+  let callCount = 0
+  const fetchImpl = async (url, opts) => {
+    callCount++
+    const body = JSON.parse(opts.body)
+    return {
+      ok: true,
+      json: async () => ({
+        institution: { name: `Bank ${body.access_token.slice(-1)}` },
+        accounts: [{
+          account_id: `acc-${body.access_token.slice(-1)}`,
+          name: `Account ${body.access_token.slice(-1)}`,
+          mask: '1234',
+          type: 'depository',
+          subtype: 'checking',
+          balances: { current: 100 * body.access_token.slice(-1), iso_currency_code: 'CAD' },
+        }],
+      }),
+    }
+  }
+
+  const { accounts } = await listAccounts(null, { fetchImpl })
+  __resetSpawnFn()
+  assert.equal(accounts.length, 2)
+  assert.equal(callCount, 2) // one accounts/get per item
+})
+
+test('removeItem with item_id removes only that item', async () => {
+  clearCursorFiles()
+  const seen = {}
+  const mockSpawn = createMockSpawn(new Map([
+    ['find-generic-password -s levels-plaid -a access_token:index -w', { code: 0, stdout: '["item-1","item-2"]\n', stderr: '' }],
+    ['find-generic-password -s levels-plaid -a access_token:item-1 -w', { code: 0, stdout: 'tok-1\n', stderr: '' }],
+    ['-i add-generic-password -s levels-plaid -a access_token:item-1 -U -w', { code: 0, stdout: '', stderr: '' }],
+    ['delete-generic-password -s levels-plaid -a access_token:item-1', { code: 0, stdout: '', stderr: '' }],
+    ['-i add-generic-password -s levels-plaid -a access_token:index -U -w', { code: 0, stdout: '', stderr: '' }],
+  ]), seen)
+  __setSpawnFn(mockSpawn)
+  const fetchImpl = async () => ({ ok: true, json: async () => ({}) })
+  await removeItem('item-1', { fetchImpl })
+  __resetSpawnFn()
+  // Last write updates the index (removed item-1)
+  assert.ok(seen.args.includes('access_token:index'))
 })

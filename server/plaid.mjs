@@ -1,13 +1,13 @@
 /**
  * Plaid server routes (server/plaid.mjs).
  * Loopback only (guard: loopback + local origin + x-levels header).
- *   GET    /api/plaid/status        — is Plaid configured (client_id/secret in Keychain) and connected (access token stored)?
-   - POST   /api/plaid/link-token    — create a Plaid Link token for the app to open Plaid Link
-   - POST   /api/plaid/exchange-token — exchange a Link public_token for an access_token, store it in the Keychain
-   - POST   /api/plaid/sync          — sync accounts + transactions via the Plaid API, POST the payload to /api/bank-sync
-   - DELETE /api/plaid               — remove the Plaid item, clear the access token and linked data
- * Plaid credentials (client_id/secret) and the access token live only in the macOS
- * Keychain (service 'levels-plaid'). Never in repo, .env, logs, or SQLite.
+ *   GET    /api/plaid/status        — is Plaid configured (client_id/secret in Keychain) and connected (access tokens stored)?
+ *   POST   /api/plaid/link-token    — create a Plaid Link token for the app to open Plaid Link (body: { item_id? })
+ *   POST   /api/plaid/exchange-token — exchange a Link public_token for an access_token, store it in the Keychain per item_id
+ *   POST   /api/plaid/sync          — sync all Plaid items' accounts + transactions via the Plaid API, POST the payload to /api/bank-sync
+ *   DELETE /api/plaid               — remove one Plaid item (query ?item_id=) or the legacy single token
+ * Plaid credentials (client_id/secret) and per-item access tokens live only in the
+ * macOS Keychain (service 'levels-plaid'). Never in repo, .env, logs, or SQLite.
  * Environment defaults to Sandbox (PLAID_ENV).
  */
 import { isLoopback } from './linked.mjs'
@@ -31,8 +31,6 @@ function guard(req, res, next) {
 }
 
 async function requireConfigured(res) {
-  const configured = await plaidStatus()
-  // plaidStatus() returns { configured, connected, hasCursor }
   const st = await plaidStatus()
   if (!st.configured) {
     res.status(400).json({ error: 'Plaid not configured — add Plaid client_id and secret to the macOS Keychain (service levels-plaid), then restart Levels.' })
@@ -44,7 +42,7 @@ async function requireConfigured(res) {
 export function registerPlaidRoutes(app, { loadLinked, saveLinked, port = 8787 } = {}) {
   app.use(guard)
 
-  /** GET /api/plaid/status — configured + connected state. */
+  /** GET /api/plaid/status — configured + connected items state. */
   app.get('/api/plaid/status', async (_req, res) => {
     try {
       const st = await plaidStatus()
@@ -54,11 +52,14 @@ export function registerPlaidRoutes(app, { loadLinked, saveLinked, port = 8787 }
     }
   })
 
-  /** POST /api/plaid/link-token — create a Link token for the app to open Plaid Link. */
+  /** POST /api/plaid/link-token — create a Link token for the app to open Plaid Link.
+   *  Body: { item_id? } — if item_id given, creates an update-mode link token
+   *  for reconnecting that item. */
   app.post('/api/plaid/link-token', async (req, res) => {
     try {
       if (!(await requireConfigured(res))) return
-      const { link_token } = await createLinkToken()
+      const { item_id } = req.body ?? {}
+      const { link_token } = await createLinkToken(item_id ? { itemId: item_id } : {})
       res.json({ ok: true, link_token })
     } catch (err) {
       if (err.code === 'PLAID_NOT_CONFIGURED') {
@@ -85,7 +86,8 @@ export function registerPlaidRoutes(app, { loadLinked, saveLinked, port = 8787 }
     }
   })
 
-  /** POST /api/plaid/sync — sync Plaid accounts + transactions, POST payload to /api/bank-sync. */
+  /** POST /api/plaid/sync — sync all Plaid items' accounts + transactions,
+   *  POST payload to /api/bank-sync. */
   app.post('/api/plaid/sync', async (req, res) => {
     try {
       const st = await plaidStatus()
@@ -151,11 +153,13 @@ export function registerPlaidRoutes(app, { loadLinked, saveLinked, port = 8787 }
     }
   })
 
-  /** DELETE /api/plaid — disconnect: remove item, clear token, clear linked data. */
+  /** DELETE /api/plaid — disconnect: remove one item (?item_id=) or the legacy
+   *  single token, clear its access token, optionally remove linked data. */
   app.delete('/api/plaid', async (req, res) => {
     try {
-      await removeItem()
-      if (req.body?.removeData === true) {
+      const { item_id, removeData } = req.body ?? {}
+      await removeItem(item_id)
+      if (removeData === true) {
         const { removeInstitution } = await import('./linked.mjs')
         const linked = await loadLinked()
         const r = removeInstitution(linked, 'plaid')
