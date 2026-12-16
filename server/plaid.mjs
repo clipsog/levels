@@ -122,7 +122,7 @@ function stopAutosync() {
 }
 
 export function registerPlaidRoutes(app, { loadLinked, saveLinked, port = 8787 } = {}) {
-  app.use(guard)
+  app.use('/api/plaid', guard)
 
   /** GET /api/plaid/status — configured + connected items state. */
   app.get('/api/plaid/status', async (_req, res) => {
