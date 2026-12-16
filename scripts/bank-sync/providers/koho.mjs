@@ -174,7 +174,15 @@ export function sumCardBalances(cardsByTitle, titles = SAVINGS_CARD_TITLES) {
   for (const title of titles ?? []) {
     const text = cardsByTitle[title]
     if (text == null) return null
-    const v = extractBalance(String(text), title)
+    // Within ONE card there is a single money amount, so anchor loosely: the
+    // /savings cards carry a description sentence between the h2 title and the
+    // amount ("Vault Protect your savings by locking it away in your vault.
+    // $500.00") — well past extractBalance's tight 30-char window, which exists
+    // to keep a big page card (Spending) from mistaking an activity amount for
+    // the balance. Here the card text is already title-scoped, so the first $
+    // amount after the title (or anywhere in the card) is the card's amount;
+    // a hidden/masked card has no $ at all and still returns null.
+    const v = extractBalance(String(text), title) ?? extractBalance(String(text), '')
     if (v === null) return null
     total += v
   }
@@ -627,7 +635,21 @@ export async function readKohoBalance(page, entry) {
     const cardFound = cardText.length > 0
     const labelFound = (entry.balanceAfter ?? '') !== '' && cardText.toLowerCase().includes(entry.balanceAfter.toLowerCase())
     const dollarFound = /\$/.test(cardText)
-    console.log(`Balance unreadable for ${entry.name ?? entry.id}: cardFound=${cardFound} labelFound=${labelFound} dollarFound=${dollarFound}. Trying the Show-balance toggle…`)
+    // Redacted structure diagnostics (no amounts): how far the first $ sits from
+    // the label, and which elements carry the label — distinguishes a too-tight
+    // anchor window from a masked/hidden balance or the wrong rendered copy.
+    const probe = await page.evaluate((label) => {
+      const t = (document.body?.textContent ?? '').replace(/\s+/g, ' ')
+      const low = t.toLowerCase()
+      const li = label ? low.indexOf(label.toLowerCase()) : -1
+      const di = li >= 0 ? t.indexOf('$', li) : -1
+      const dollarDist = li >= 0 && di >= 0 ? di - li : -1
+      const labelled = label
+        ? [...document.querySelectorAll('body *')].filter((e) => (e.textContent || '').trim().toLowerCase() === label.toLowerCase()).map((e) => `${e.tagName.toLowerCase()}.${typeof e.className === 'string' ? e.className.split(/\s+/).slice(0, 2).join(' ') : ''}`)
+        : []
+      return { dollarDist, labelled: labelled.slice(0, 4), textLen: t.length }
+    }, entry.balanceAfter ?? '').catch(() => ({ dollarDist: -1, labelled: [], textLen: 0 }))
+    console.log(`Balance unreadable for ${entry.name ?? entry.id}: cardFound=${cardFound} labelFound=${labelFound} dollarFound=${dollarFound} dollarDist=${probe.dollarDist} labelled=${probe.labelled.join(';') || '(none)'}. Trying the Show-balance toggle…`)
     revealed = await tryRevealBalance(page)
     if (revealed) {
       cardText = await textOf(page.locator(entry.balance))

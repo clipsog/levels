@@ -25,10 +25,10 @@
     "url": "https://web.koho.ca/savings"
    },
    {
-    "_comment": "Crypto balance selector not known yet \u2014 fill `balance`/`balanceAfter` in from a probe run (node scripts/bank-sync/run.mjs --bank koho --probe --headed). Do not guess selectors for this page.",
+    "_comment": "Crypto balance is the 'Crypto balance' header card (div.w-full.flex-1), read from the card text anchored to the label \u2014 confirmed by a probe run over /crypto; the 'My assets' rows are per-asset holdings, not the total.",
     "activityUrl": "https://web.koho.ca/crypto",
-    "balance": "",
-    "balanceAfter": "",
+    "balance": "div.w-full.flex-1:has-text(\"Crypto balance\")",
+    "balanceAfter": "Crypto balance",
     "class": "investment",
     "id": "koho:crypto",
     "name": "Koho Crypto",

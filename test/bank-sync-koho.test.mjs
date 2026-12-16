@@ -473,6 +473,19 @@ test('sumCardBalances returns null when a card is missing or hidden (masked) —
   assert.equal(sumCardBalances({ Vault: 'Vault', RoundUps: 'RoundUps $27.50' }), null)
 })
 
+test('sumCardBalances anchors within a card even when a description sentence sits between title and amount', () => {
+  // Real /savings card texts from a redacted probe (amounts anonymized): the
+  // description is ~50 chars, past extractBalance's tight 30-char window.
+  const cards = {
+    'Interest earned': "Interest earned You're earning 0.5% interest on your entire balance. $3.21",
+    Vault: 'Vault Protect your savings by locking it away in your vault. $500.00',
+    RoundUps: 'RoundUps Automatically round up your purchases and save the spare change. $27.50',
+  }
+  assert.equal(sumCardBalances(cards), 527.5)
+  // Masked still fails: no $ anywhere in the card text.
+  assert.equal(sumCardBalances({ ...cards, Vault: 'Vault Protect your savings by locking it away in your vault. ••••' }), null)
+})
+
 test('readSavingsBalance sums the cards and retries once after revealing a hidden balance', async () => {
   const entry = { id: 'koho:savings', name: 'Koho Savings', url: 'https://web.koho.ca/savings', balanceCards: { titles: ['Vault', 'RoundUps'] } }
   const makePage = (cards) => ({
