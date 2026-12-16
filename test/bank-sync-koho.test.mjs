@@ -613,14 +613,14 @@ test('withLastKnownBalances carries Koho Crypto forward as an investment account
 
 test('readKohoBalance waits for the painted $ before reading, and anchors to the label', async () => {
   // Live-page shapes (amounts anonymized): the card paints after navigation, so
-  // the read must wait for a $ inside the matched card before innerText is taken.
+  // the read must wait for the label + a $ after it in the page text first.
   const calls = []
   const cardText = 'Spendable balance\n$1,234.56\nAdd money\nCards'
   const page = {
     goto: async () => {},
     waitForLoadState: async () => {},
     waitForTimeout: async () => {},
-    waitForFunction: async (fn, sel) => { calls.push(sel) },
+    waitForFunction: async (fn, label) => { calls.push(label) },
     locator: (sel) => ({
       first: () => ({ innerText: async () => cardText }),
     }),
@@ -629,7 +629,7 @@ test('readKohoBalance waits for the painted $ before reading, and anchors to the
   const entry = { id: 'koho:spending', name: 'Koho Spending', url: 'https://web.koho.ca/transactions', balance: 'div.rounded-12.bg-surface-default:has-text("Spendable balance")', balanceAfter: 'Spendable balance' }
   const { balance } = await readKohoBalance(page, entry)
   assert.equal(balance, 1234.56)
-  assert.deepEqual(calls, [entry.balance])
+  assert.deepEqual(calls, ['Spendable balance'])
 })
 
 test('readKohoBalance DOM fallback walks up from the label leaf to find the anchored amount', async () => {
@@ -659,6 +659,40 @@ test('readKohoBalance DOM fallback walks up from the label leaf to find the anch
   const entry = { id: 'koho:spending', name: 'Koho Spending', url: 'https://web.koho.ca/transactions', balance: 'div.rounded-12.bg-surface-default:has-text("Spendable balance")', balanceAfter: 'Spendable balance' }
   const { balance } = await readKohoBalance(page, entry)
   assert.equal(balance, 987.65)
+})
+
+test('readKohoBalance DOM fallback skips a hidden first copy and uses the next label leaf', async () => {
+  // KOHO renders the card twice; the FIRST label leaf is the hidden copy whose
+  // ancestors never yield the anchored amount. The walk must try every leaf.
+  const page = {
+    goto: async () => {},
+    waitForLoadState: async () => {},
+    waitForTimeout: async () => {},
+    waitForFunction: async () => {},
+    locator: () => ({ first: () => ({ innerText: async () => 'Crypto balance' }) }),
+    evaluate: async (fn, label) => {
+      const hiddenGrandparent = { textContent: 'Crypto balance', parentElement: null }
+      const hiddenParent = { textContent: 'Crypto balance', parentElement: hiddenGrandparent }
+      const hiddenLeaf = { children: [], textContent: 'Crypto balance', parentElement: hiddenParent }
+      const visibleGrandparent = { textContent: 'KOHO Crypto POWERED BY Crypto balance $42.00 7.814% all time', parentElement: null }
+      const visibleParent = { textContent: 'Crypto balance $42.00', parentElement: visibleGrandparent }
+      const visibleLeaf = { children: [], textContent: 'Crypto balance', parentElement: visibleParent }
+      const leaves = [hiddenLeaf, visibleLeaf]
+      for (const leaf of leaves) {
+        let node = leaf
+        for (let depth = 0; node && depth < 6; depth++) {
+          const text = (node.textContent ?? '').replace(/\s+/g, ' ')
+          const i = text.toLowerCase().indexOf(label.toLowerCase())
+          if (i >= 0 && /\$[\d,]+\.\d{2}/.test(text.slice(i + label.length, i + label.length + 30))) return text
+          node = node.parentElement
+        }
+      }
+      return leaves[0].parentElement.textContent
+    },
+  }
+  const entry = { id: 'koho:crypto', name: 'Koho Crypto', url: 'https://web.koho.ca/crypto', balance: 'div.w-full.flex-1:has-text("Crypto balance")', balanceAfter: 'Crypto balance' }
+  const { balance } = await readKohoBalance(page, entry)
+  assert.equal(balance, 42)
 })
 
 test('readSavingsBalance waits for the cards to paint before collecting', async () => {

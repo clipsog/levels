@@ -622,17 +622,20 @@ export async function readKohoBalance(page, entry) {
   if (savingsCardTitlesFor(entry)) {
     return readSavingsBalance(page, entry)
   }
-  // The balance card paints after navigation; read only once it is visible and
-  // carries a $ (bounded wait — on timeout the reads below simply miss and the
-  // balance stays unreadable, exactly as before).
-  if (entry.balance) {
+  // The balance card paints after navigation; read only once the label and a $
+  // amount after it appear in the page text (bounded wait — on timeout the reads
+  // below simply miss and the balance stays unreadable, exactly as before).
+  // Copy-agnostic: KOHO renders some cards twice (mobile + desktop), and the
+  // first selector match may be the hidden copy that never paints its amount.
+  if (entry.balanceAfter) {
     await page.waitForFunction(
-      (sel) => {
-        const el = document.querySelector(sel)
-        return !!el && /\$[\d,]+\.\d{2}/.test(el.textContent ?? '')
+      (label) => {
+        const t = (document.body?.textContent ?? '').replace(/\s+/g, ' ')
+        const i = t.toLowerCase().indexOf(label.toLowerCase())
+        return i >= 0 && /\$[\d,]+\.\d{2}/.test(t.slice(i + label.length, i + label.length + 200))
       },
-      entry.balance,
-      { timeout: 10_000 },
+      entry.balanceAfter,
+      { timeout: 20_000 },
     ).catch(() => {})
   }
   let cardText = await textOf(page.locator(entry.balance))
@@ -640,18 +643,21 @@ export async function readKohoBalance(page, entry) {
   if (balance === null && entry.balanceAfter) {
     // KOHO renders the card twice (mobile + desktop layouts, one hidden). Read the label's own
     // container from the DOM text instead of rendered text, so the hidden copy can't blank it out.
-    // The amount may sit outside the label's direct parent, so walk up a bounded
+    // The amount may sit outside the label's direct parent, so for EVERY label leaf
+    // (not just the first — the first may be the hidden copy) walk up a bounded
     // number of ancestors and take the first whose text yields an anchored amount.
     const raw = await page.evaluate((label) => {
-      const leaf = [...document.querySelectorAll('body *')].find((e) => e.children.length === 0 && (e.textContent || '').trim().toLowerCase() === label.toLowerCase())
-      let node = leaf
-      for (let depth = 0; node && depth < 6; depth++) {
-        const text = (node.textContent ?? '').replace(/\s+/g, ' ')
-        const i = text.toLowerCase().indexOf(label.toLowerCase())
-        if (i >= 0 && /\$[\d,]+\.\d{2}/.test(text.slice(i + label.length, i + label.length + 30))) return text
-        node = node.parentElement
+      const leaves = [...document.querySelectorAll('body *')].filter((e) => e.children.length === 0 && (e.textContent || '').trim().toLowerCase() === label.toLowerCase())
+      for (const leaf of leaves) {
+        let node = leaf
+        for (let depth = 0; node && depth < 6; depth++) {
+          const text = (node.textContent ?? '').replace(/\s+/g, ' ')
+          const i = text.toLowerCase().indexOf(label.toLowerCase())
+          if (i >= 0 && /\$[\d,]+\.\d{2}/.test(text.slice(i + label.length, i + label.length + 30))) return text
+          node = node.parentElement
+        }
       }
-      return leaf?.parentElement?.textContent ?? ''
+      return leaves[0]?.parentElement?.textContent ?? ''
     }, entry.balanceAfter).catch(() => '')
     const b = extractBalance(raw, entry.balanceAfter)
     if (b !== null) { balance = b; cardText = raw }
