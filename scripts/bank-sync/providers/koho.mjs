@@ -628,28 +628,22 @@ export async function readKohoBalance(page, entry) {
   // Copy-agnostic: KOHO renders some cards twice (mobile + desktop), and the
   // first selector match may be the hidden copy that never paints its amount.
   if (entry.balanceAfter) {
-    // Below-the-fold / lazy sections (the /crypto header) only paint once scrolled
-    // into view, and only after a dwell — a single nudge was not enough in headed
-    // runs while the discover flow (repeated scrolls + pauses) captured the page
-    // reliably. Poll copy-agnostically: scroll-nudge, dwell, check for
-    // label + $ within 200 chars in the page text; bounded total wait.
+    // Pages settle unevenly: a shell with no content (no headings, no $) can sit
+    // for a while before React paints the real page — the /crypto diagnostics
+    // showed textLen~700 with neither headings nor $, while discover (networkidle
+    // + dwell + scroll rounds) captured it reliably. Poll copy-agnostically with
+    // scroll nudges: label + $ within 200 chars in the page text. Bounded total.
     const painted = () => page.evaluate((label) => {
       const t = (document.body?.textContent ?? '').replace(/\s+/g, ' ')
       const i = t.toLowerCase().indexOf(label.toLowerCase())
       return i >= 0 && /\$[\d,]+\.\d{2}/.test(t.slice(i + label.length, i + label.length + 200))
     }, entry.balanceAfter).catch(() => false)
-    await page.evaluate(() => { window.scrollTo(0, document.body.scrollHeight); window.scrollTo(0, 0) }).catch(() => {})
-    await page.waitForTimeout(1_000).catch(() => {})
-    if (!(await painted())) {
-      await page.waitForFunction(
-        (label) => {
-          const t = (document.body?.textContent ?? '').replace(/\s+/g, ' ')
-          const i = t.toLowerCase().indexOf(label.toLowerCase())
-          return i >= 0 && /\$[\d,]+\.\d{2}/.test(t.slice(i + label.length, i + label.length + 200))
-        },
-        entry.balanceAfter,
-        { timeout: 60_000 },
-      ).catch(() => {})
+    const settleDeadline = Date.now() + 90_000
+    let isPainted = await painted()
+    while (!isPainted && Date.now() < settleDeadline) {
+      await page.evaluate(() => { window.scrollTo(0, document.body.scrollHeight); window.scrollTo(0, 0) }).catch(() => {})
+      await page.waitForTimeout(2_000).catch(() => {})
+      isPainted = await painted()
     }
   }
   let cardText = await textOf(page.locator(entry.balance))
