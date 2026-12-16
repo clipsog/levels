@@ -69,7 +69,11 @@ Libraries: BDK only for transaction/fee/verify/broadcast; `bbqr@1.2.0` (exact) f
 - [x] Step 2: Fee estimates from configured Esplora + manual fee; BDK PSBT build with recipient validation, coin control + labels, fresh change; no default backend
 - [x] Step 3: BDK signed PSBT verification (matches unsigned PSBT, fully signed) + explicit-confirm broadcast + save txid/auto-label outputs; tests with throwaway test key and mocked Esplora
 - [x] Step 4: Send UI (compose, review + privacy warnings, export file/base64/BBQr QR, import signed PSBT, confirm broadcast); exact-pinned QR deps
-- [ ] Step 5: Direct USB/HID plan for Jade and BitBox02 documented only; full tests + build + summary
+- [x] Step 5: Direct USB/HID plan for Jade and BitBox02 documented only; full tests + build + summary
+  - USB/HID is deferred and documented only; Levels remains Esplora-only for sync and broadcast.
+  - Any future Jade/BitBox02 support must keep private keys on the device: Levels exports unsigned PSBT via file/base64/BBQr QR and imports signed PSBT only; Levels never holds keys, seeds, or PIN material.
+  - USB/HID transport would require a device-specific signer abstraction (WebUSB/HID or desktop bridge), device discovery, pairing, PSBT presentation/confirmation on the device, signed PSBT import, then the existing explicit-confirm broadcast path.
+  - Mainnet sending stays disabled by default; device support is tested on signet/testnet first and never enabled for mainnet without owner approval.
 
 ## Next steps (Month 1)
 
