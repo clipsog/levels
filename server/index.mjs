@@ -8,6 +8,7 @@ import { registerSyncRoutes } from './sync-webhook.mjs'
 import { registerLocalSyncRoutes } from './local-sync.mjs'
 import { registerBankRoutes } from './banks.mjs'
 import { registerKeychainRoutes } from './keychain.mjs'
+import { registerBitcoinRoutes } from './bitcoin-routes.mjs'
 import { getSyncMode } from './sync-mode.mjs'
 import { registerFxRoutes } from './fx.mjs'
 import { deleteState, getSharedPool, getStorageMode, loadState, saveState, storageHealth } from './storage.mjs'
@@ -119,6 +120,9 @@ registerLocalSyncRoutes(app, { port: PORT })
 
 /** Keychain management for bank login credentials (GET/POST/DELETE /api/keychain/:bankId). Loopback only. */
 registerKeychainRoutes(app)
+
+/** Bitcoin watch-only wallets (settings/setup/sync under /api/bitcoin/*). Loopback + local page only. */
+registerBitcoinRoutes(app)
 
 /** Connected banks (GET /api/banks) and Disconnect (DELETE /api/banks/:id). Loopback only. */
 registerBankRoutes(app, { loadLinked: async () => (await loadState(LINKED_KEY)) ?? null, saveLinked: (v) => saveState(LINKED_KEY, v) })

@@ -46,6 +46,9 @@ data/bank-sync*.json
 
 # Sync button webhook secrets (local only)
 .sync-webhook.json
+
+# Bitcoin Esplora backend setting (local only)
+.esplora.json
 # cached USD/CAD rate
 data/fx-cache.json
 
