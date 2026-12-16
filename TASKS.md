@@ -38,9 +38,17 @@ Branch: `multi-bank`.
 - [x] Hardened Keychain writes: `security -i` prompt mode with `-w` last, password fed only via stdin (never argv)
 - [x] Finished resync flow: shared Keychain/2FA helper used by the Koho and generic providers; 2FA prompt watcher fixed
 - [x] Added Koho fixture tests: duplicates, pending-to-posted transitions, category overrides surviving re-sync
+- [x] Fixed Koho Savings balance: sum Vault + RoundUps cards (h2-titled, Interest earned ignored), carry-last-known if a card is missing/hidden (`766438b`)
+- [x] Added /crypto to Koho discover/probe and a `koho:crypto` investment account with an empty balance selector (`31fad82`)
 
 ## Next steps (Month 1)
 
+- [ ] **Koho Crypto balance — parked (needs a working read, no more sign-ins run for now).** `koho:crypto` is configured with balance selector `div.w-full.flex-1:has-text("Crypto balance")` anchored to `Crypto balance`, and `/crypto` is in `DISCOVER_PATHS`. Findings:
+  - A redacted probe once captured the page fully (69 elements, 40 money elements) and showed the total in the "Crypto balance" header card (per-asset rows under "My assets" are holdings, not the total). Later probe runs captured only the shell (17 elements, 0 money elements).
+  - In sync, direct `page.goto('/crypto')` lands on a shell: `textLen≈717`, no headings, no `$`, no "Crypto balance" label — React never paints the page. The 90s settle poll and the body-text/DOM read fallbacks all miss.
+  - In-app navigation was tried (`navFrom`/`navLink` → load `/transactions`, click `a[href="/crypto"]`) for balance and transactions (`gotoAccountPage`); a headed dry-run still landed on the same 717-char shell, so it did not fix it. Discover (headed, scrolls + dwell) did capture the page once in that flow.
+  - Until resolved, the account syncs tx-only and stays in the payload via `withLastKnownBalances` (balance 0 if never read); transactions are read from `/crypto` too, so consider checking that separately. Do not guess new selectors; next step is one manual look in the discover flow, not another sync sign-in.
+  - Other accounts are verified reading: Koho Spending (via body-text fallback) and Koho Savings (Vault + RoundUps).
 - [ ] Owner checks the app: unlock Levels and confirm accounts, balances, transactions and categories look right after the SQLite migration. Keep the old `data/state-*.json` files until confirmed.
 - [ ] Open a PR from `multi-bank` into `main` and merge it (only with the owner's OK).
 - [ ] After publishing: the old JSON files can be deleted only after the owner confirms the migration worked.
