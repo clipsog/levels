@@ -628,6 +628,10 @@ export async function readKohoBalance(page, entry) {
   // Copy-agnostic: KOHO renders some cards twice (mobile + desktop), and the
   // first selector match may be the hidden copy that never paints its amount.
   if (entry.balanceAfter) {
+    // A scroll nudge first: below-the-fold / lazy sections (the /crypto header)
+    // only paint once scrolled into view — the discover flow relies on the same.
+    await page.evaluate(() => { window.scrollTo(0, document.body.scrollHeight); window.scrollTo(0, 0) }).catch(() => {})
+    await page.waitForTimeout(1_000).catch(() => {})
     await page.waitForFunction(
       (label) => {
         const t = (document.body?.textContent ?? '').replace(/\s+/g, ' ')
@@ -635,7 +639,7 @@ export async function readKohoBalance(page, entry) {
         return i >= 0 && /\$[\d,]+\.\d{2}/.test(t.slice(i + label.length, i + label.length + 200))
       },
       entry.balanceAfter,
-      { timeout: 20_000 },
+      { timeout: 30_000 },
     ).catch(() => {})
   }
   let cardText = await textOf(page.locator(entry.balance))
@@ -647,10 +651,14 @@ export async function readKohoBalance(page, entry) {
     // (not just the first — the first may be the hidden copy) walk up a bounded
     // number of ancestors and take the first whose text yields an anchored amount.
     const raw = await page.evaluate((label) => {
-      const leaves = [...document.querySelectorAll('body *')].filter((e) => e.children.length === 0 && (e.textContent || '').trim().toLowerCase() === label.toLowerCase())
+      // Deepest elements whose trimmed text IS the label. KOHO's label holder is
+      // not a text leaf (it wraps an icon/element), so a children.length===0 test
+      // misses it entirely — "deepest match" (no other match inside) is the test.
+      const matches = [...document.querySelectorAll('body *')].filter((e) => (e.textContent || '').trim().toLowerCase() === label.toLowerCase())
+      const leaves = matches.filter((e) => !matches.some((o) => o !== e && e.contains(o)))
       for (const leaf of leaves) {
         let node = leaf
-        for (let depth = 0; node && depth < 6; depth++) {
+        for (let depth = 0; node && depth < 8; depth++) {
           const text = (node.textContent ?? '').replace(/\s+/g, ' ')
           const i = text.toLowerCase().indexOf(label.toLowerCase())
           if (i >= 0 && /\$[\d,]+\.\d{2}/.test(text.slice(i + label.length, i + label.length + 30))) return text

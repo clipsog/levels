@@ -642,16 +642,26 @@ test('readKohoBalance DOM fallback walks up from the label leaf to find the anch
     waitForFunction: async () => {},
     locator: () => ({ first: () => ({ innerText: async () => 'Spendable balance' }) }),
     evaluate: async (fn, label) => {
-      // Simulate the in-page walk over a tiny fake DOM.
-      const grandparent = { textContent: 'Spendable balance $987.65 Add money', parentElement: null }
-      const parent = { textContent: 'Spendable balance', parentElement: grandparent }
-      const leaf = { children: [], textContent: 'Spendable balance', parentElement: parent, tagName: 'DIV' }
-      let node = leaf
-      for (let depth = 0; node && depth < 6; depth++) {
-        const text = (node.textContent ?? '').replace(/\s+/g, ' ')
-        const i = text.toLowerCase().indexOf(label.toLowerCase())
-        if (i >= 0 && /\$[\d,]+\.\d{2}/.test(text.slice(i + label.length, i + label.length + 30))) return text
-        node = node.parentElement
+      // Simulate the in-page walk over a tiny fake DOM, mirroring the real
+      // deepest-match selection (the label holder is not a text leaf).
+      const contains = (a, b) => {
+        let n = b
+        while (n) { if (n === a) return true; n = n.parentElement }
+        return false
+      }
+      const grandparent = { textContent: 'Spendable balance $987.65 Add money', parentElement: null, children: [] }
+      const parent = { textContent: 'Spendable balance', parentElement: grandparent, children: [{ textContent: '', parentElement: null }] }
+      const leaf = { children: [{ textContent: '', parentElement: null }], textContent: 'Spendable balance', parentElement: parent, tagName: 'DIV' }
+      const matches = [leaf, parent].filter((e) => (e.textContent || '').trim().toLowerCase() === label.toLowerCase())
+      const leaves = matches.filter((e) => !matches.some((o) => o !== e && contains(e, o)))
+      for (const lf of leaves) {
+        let node = lf
+        for (let depth = 0; node && depth < 8; depth++) {
+          const text = (node.textContent ?? '').replace(/\s+/g, ' ')
+          const i = text.toLowerCase().indexOf(label.toLowerCase())
+          if (i >= 0 && /\$[\d,]+\.\d{2}/.test(text.slice(i + label.length, i + label.length + 30))) return text
+          node = node.parentElement
+        }
       }
       return parent.textContent
     },
@@ -671,16 +681,23 @@ test('readKohoBalance DOM fallback skips a hidden first copy and uses the next l
     waitForFunction: async () => {},
     locator: () => ({ first: () => ({ innerText: async () => 'Crypto balance' }) }),
     evaluate: async (fn, label) => {
+      const contains = (a, b) => {
+        let n = b
+        while (n) { if (n === a) return true; n = n.parentElement }
+        return false
+      }
       const hiddenGrandparent = { textContent: 'Crypto balance', parentElement: null }
       const hiddenParent = { textContent: 'Crypto balance', parentElement: hiddenGrandparent }
-      const hiddenLeaf = { children: [], textContent: 'Crypto balance', parentElement: hiddenParent }
+      const hiddenLeaf = { children: [{}], textContent: 'Crypto balance', parentElement: hiddenParent }
       const visibleGrandparent = { textContent: 'KOHO Crypto POWERED BY Crypto balance $42.00 7.814% all time', parentElement: null }
       const visibleParent = { textContent: 'Crypto balance $42.00', parentElement: visibleGrandparent }
-      const visibleLeaf = { children: [], textContent: 'Crypto balance', parentElement: visibleParent }
-      const leaves = [hiddenLeaf, visibleLeaf]
+      const visibleLeaf = { children: [{}], textContent: 'Crypto balance', parentElement: visibleParent }
+      const all = [hiddenLeaf, hiddenParent, visibleLeaf, visibleParent]
+      const matches = all.filter((e) => (e.textContent || '').trim().toLowerCase() === label.toLowerCase())
+      const leaves = matches.filter((e) => !matches.some((o) => o !== e && contains(e, o)))
       for (const leaf of leaves) {
         let node = leaf
-        for (let depth = 0; node && depth < 6; depth++) {
+        for (let depth = 0; node && depth < 8; depth++) {
           const text = (node.textContent ?? '').replace(/\s+/g, ' ')
           const i = text.toLowerCase().indexOf(label.toLowerCase())
           if (i >= 0 && /\$[\d,]+\.\d{2}/.test(text.slice(i + label.length, i + label.length + 30))) return text
