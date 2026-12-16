@@ -14,6 +14,7 @@ import {
   parseKohoDate,
   parseKohoRowText,
   printBalanceProbe,
+  readKohoBalance,
   readSavingsBalance,
   sumCardBalances,
   txId,
@@ -489,6 +490,7 @@ test('sumCardBalances anchors within a card even when a description sentence sit
 test('readSavingsBalance sums the cards and retries once after revealing a hidden balance', async () => {
   const entry = { id: 'koho:savings', name: 'Koho Savings', url: 'https://web.koho.ca/savings', balanceCards: { titles: ['Vault', 'RoundUps'] } }
   const makePage = (cards) => ({
+    waitForSelector: async () => {},
     evaluate: async (_fn, _arg) => cards,
   })
   // Both cards visible.
@@ -497,6 +499,7 @@ test('readSavingsBalance sums the cards and retries once after revealing a hidde
   assert.equal((await readSavingsBalance(makePage({ Vault: 'Vault $500.00' }), entry)).balance, null)
   // Hidden (masked) -> null without a working reveal toggle.
   const hiddenPage = {
+    waitForSelector: async () => {},
     evaluate: async (_fn, _arg) => ({ Vault: 'Vault ••••', RoundUps: 'RoundUps $27.50' }),
     locator: () => ({ count: async () => 0 }),
   }
@@ -515,6 +518,7 @@ test('listAccounts reads Savings from the Vault + RoundUps cards when no single 
     goto: async () => {},
     waitForLoadState: async () => {},
     waitForTimeout: async () => {},
+    waitForSelector: async () => {},
     evaluate: async (_fn, _arg) => SAVINGS_CARDS_BOTH,
     locator: () => ({ count: async () => 0 }),
   }
@@ -538,6 +542,7 @@ test('listAccounts carries Savings transactions only (balance null) when a card 
     goto: async () => {},
     waitForLoadState: async () => {},
     waitForTimeout: async () => {},
+    waitForSelector: async () => {},
     evaluate: async (_fn, _arg) => ({ Vault: 'Vault $500.00' }), // RoundUps missing
     locator: () => ({ count: async () => 0 }),
   }
@@ -606,6 +611,69 @@ test('withLastKnownBalances carries Koho Crypto forward as an investment account
   assert.equal(validateSync(payload), null)
 })
 
+test('readKohoBalance waits for the painted $ before reading, and anchors to the label', async () => {
+  // Live-page shapes (amounts anonymized): the card paints after navigation, so
+  // the read must wait for a $ inside the matched card before innerText is taken.
+  const calls = []
+  const cardText = 'Spendable balance\n$1,234.56\nAdd money\nCards'
+  const page = {
+    goto: async () => {},
+    waitForLoadState: async () => {},
+    waitForTimeout: async () => {},
+    waitForFunction: async (fn, sel) => { calls.push(sel) },
+    locator: (sel) => ({
+      first: () => ({ innerText: async () => cardText }),
+    }),
+    evaluate: async () => '',
+  }
+  const entry = { id: 'koho:spending', name: 'Koho Spending', url: 'https://web.koho.ca/transactions', balance: 'div.rounded-12.bg-surface-default:has-text("Spendable balance")', balanceAfter: 'Spendable balance' }
+  const { balance } = await readKohoBalance(page, entry)
+  assert.equal(balance, 1234.56)
+  assert.deepEqual(calls, [entry.balance])
+})
+
+test('readKohoBalance DOM fallback walks up from the label leaf to find the anchored amount', async () => {
+  // The amount sits outside the label's direct parent: the parent contains the
+  // label text only, an ancestor carries label + amount within the window.
+  const page = {
+    goto: async () => {},
+    waitForLoadState: async () => {},
+    waitForTimeout: async () => {},
+    waitForFunction: async () => {},
+    locator: () => ({ first: () => ({ innerText: async () => 'Spendable balance' }) }),
+    evaluate: async (fn, label) => {
+      // Simulate the in-page walk over a tiny fake DOM.
+      const grandparent = { textContent: 'Spendable balance $987.65 Add money', parentElement: null }
+      const parent = { textContent: 'Spendable balance', parentElement: grandparent }
+      const leaf = { children: [], textContent: 'Spendable balance', parentElement: parent, tagName: 'DIV' }
+      let node = leaf
+      for (let depth = 0; node && depth < 6; depth++) {
+        const text = (node.textContent ?? '').replace(/\s+/g, ' ')
+        const i = text.toLowerCase().indexOf(label.toLowerCase())
+        if (i >= 0 && /\$[\d,]+\.\d{2}/.test(text.slice(i + label.length, i + label.length + 30))) return text
+        node = node.parentElement
+      }
+      return parent.textContent
+    },
+  }
+  const entry = { id: 'koho:spending', name: 'Koho Spending', url: 'https://web.koho.ca/transactions', balance: 'div.rounded-12.bg-surface-default:has-text("Spendable balance")', balanceAfter: 'Spendable balance' }
+  const { balance } = await readKohoBalance(page, entry)
+  assert.equal(balance, 987.65)
+})
+
+test('readSavingsBalance waits for the cards to paint before collecting', async () => {
+  const waited = []
+  const page = {
+    waitForSelector: async (sel, opts) => { waited.push([sel, opts?.state]) },
+    evaluate: async () => SAVINGS_CARDS_BOTH,
+    locator: () => ({ count: async () => 0 }),
+  }
+  const entry = { id: 'koho:savings', name: 'Koho Savings', url: 'https://web.koho.ca/savings', balanceCards: { titles: ['Vault', 'RoundUps'] } }
+  const { balance } = await readSavingsBalance(page, entry)
+  assert.equal(balance, 527.5)
+  assert.deepEqual(waited, [['div.rounded-12.bg-surface-accent-primary-muted', 'visible']])
+})
+
 test('listAccounts treats Koho Crypto (empty balance selector) as tx-only, never guessing a selector', async () => {
   const selectors = {
     accounts: {
@@ -618,6 +686,7 @@ test('listAccounts treats Koho Crypto (empty balance selector) as tx-only, never
     goto: async () => { throw new Error('must not navigate for a no-selector account') },
     waitForLoadState: async () => {},
     waitForTimeout: async () => {},
+    waitForSelector: async () => {},
     evaluate: async () => ({}),
     locator: () => ({ count: async () => 0 }),
   }

@@ -575,6 +575,10 @@ export async function collectCardTexts(page, cardSelector) {
 export async function readSavingsBalance(page, entry) {
   const cardSelector = entry.balanceCards?.selector ?? 'div.rounded-12.bg-surface-accent-primary-muted'
   const titles = entry.balanceCards?.titles ?? SAVINGS_CARD_TITLES
+  // The cards paint after navigation; a snapshot taken before React renders them
+  // collects nothing. Wait (bounded) for a card to be visible first — on timeout
+  // fall through to the collect below, which simply reports unreadable.
+  await page.waitForSelector(cardSelector, { state: 'visible', timeout: 10_000 }).catch(() => {})
   let cards = await collectCardTexts(page, cardSelector)
   let balance = sumCardBalances(cards, titles)
   let revealed = false
@@ -618,13 +622,35 @@ export async function readKohoBalance(page, entry) {
   if (savingsCardTitlesFor(entry)) {
     return readSavingsBalance(page, entry)
   }
+  // The balance card paints after navigation; read only once it is visible and
+  // carries a $ (bounded wait — on timeout the reads below simply miss and the
+  // balance stays unreadable, exactly as before).
+  if (entry.balance) {
+    await page.waitForFunction(
+      (sel) => {
+        const el = document.querySelector(sel)
+        return !!el && /\$[\d,]+\.\d{2}/.test(el.textContent ?? '')
+      },
+      entry.balance,
+      { timeout: 10_000 },
+    ).catch(() => {})
+  }
   let cardText = await textOf(page.locator(entry.balance))
   let balance = extractBalance(cardText, entry.balanceAfter ?? '')
   if (balance === null && entry.balanceAfter) {
     // KOHO renders the card twice (mobile + desktop layouts, one hidden). Read the label's own
     // container from the DOM text instead of rendered text, so the hidden copy can't blank it out.
+    // The amount may sit outside the label's direct parent, so walk up a bounded
+    // number of ancestors and take the first whose text yields an anchored amount.
     const raw = await page.evaluate((label) => {
       const leaf = [...document.querySelectorAll('body *')].find((e) => e.children.length === 0 && (e.textContent || '').trim().toLowerCase() === label.toLowerCase())
+      let node = leaf
+      for (let depth = 0; node && depth < 6; depth++) {
+        const text = (node.textContent ?? '').replace(/\s+/g, ' ')
+        const i = text.toLowerCase().indexOf(label.toLowerCase())
+        if (i >= 0 && /\$[\d,]+\.\d{2}/.test(text.slice(i + label.length, i + label.length + 30))) return text
+        node = node.parentElement
+      }
       return leaf?.parentElement?.textContent ?? ''
     }, entry.balanceAfter).catch(() => '')
     const b = extractBalance(raw, entry.balanceAfter)
