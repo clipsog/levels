@@ -330,8 +330,7 @@ async function readInvestmentTransactions(accessToken, itemId, { fetchImpl = fet
         access_token: accessToken,
         start_date: iso(from),
         end_date: iso(to),
-        count,
-        offset,
+        options: { count, offset },
       }, { fetchImpl })
     } catch (err) {
       if (err.code === 'ITEM_LOGIN_REQUIRED' || err.code === 'ITEM_NOT_FOUND' || err.messageFromPlaid === 'ITEM_LOGIN_REQUIRED') throw err
@@ -556,6 +555,8 @@ export async function createLinkToken({ itemId, fetchImpl = fetch } = {}) {
   }
   if (itemId) {
     body.access_token = await getPlaidAccessToken(itemId)
+    // Update mode: Plaid rejects `products` here; consent comes from additional_consented_products.
+    delete body.products
   }
   const data = await plaidApi('/link/token/create', body, { fetchImpl })
   return { link_token: data.link_token }
