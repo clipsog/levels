@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Bitcoin, Download, Landmark, Lock, Plus } from 'lucide-react'
+import { Activity, Bitcoin, Download, Landmark, Link, Lock, Layout, TrendingUp } from 'lucide-react'
 import { AnimatePresence, MotionConfig } from 'motion/react'
 import { BrandMark } from '@/components/BrandMark'
 import { LegacyViewHost, type LegacyView } from '@/components/LegacyViewHost'
@@ -11,12 +11,14 @@ import { loadFx, onFxChange } from '@/pending'
 import { READ_ONLY } from '@/read-only'
 import { downloadEncryptedBackup, load, lock, onRender, s, saveStatus, vaultStatus } from '@/store'
 import { loadSyncSettings } from '@/sync'
-import { BankView } from '@/views/BankView'
+import { AccountsView } from '@/views/AccountsView'
 import { BitcoinView } from '@/views/BitcoinView'
-import { ConnectBankView } from '@/views/ConnectBankView'
+import { ConnectionsView } from '@/views/ConnectionsView'
+import { DashboardView } from '@/views/DashboardView'
+import { InvestmentsView } from '@/views/InvestmentsView'
 import { LockScreen } from '@/views/LockScreen'
 
-type View = LegacyView | 'bank' | 'bitcoin' | 'connect'
+type View = LegacyView | 'dashboard' | 'accounts' | 'investments' | 'bitcoin' | 'connections' | 'connect'
 
 const FULL_VIEWS: Array<{ id: View; label: string }> = [
   { id: 'overview', label: 'Overview' },
@@ -30,17 +32,22 @@ const FULL_VIEWS: Array<{ id: View; label: string }> = [
   { id: 'connect', label: 'Connect a bank' },
 ]
 const BANK_VIEWS: Array<{ id: View; label: string }> = [
-  { id: 'bank', label: 'Bank' },
+  { id: 'dashboard', label: 'Dashboard' },
+  { id: 'accounts', label: 'Accounts' },
+  { id: 'investments', label: 'Investments' },
   { id: 'bitcoin', label: 'Bitcoin' },
-  { id: 'connect', label: 'Connect a bank' },
+  { id: 'connections', label: 'Connections' },
 ]
 const VIEWS = READ_ONLY ? BANK_VIEWS : FULL_VIEWS
 const VIEW_KEY = 'levels-v4-view'
 
 function initialView(): View {
-  const saved = localStorage.getItem(VIEW_KEY) as View | null
-  if (saved && VIEWS.some((v) => v.id === saved)) return saved
-  return READ_ONLY ? 'bank' : 'overview'
+  const saved = localStorage.getItem(VIEW_KEY)
+  if (saved && VIEWS.some((v) => v.id === saved)) return saved as View
+  // View-state migration: old 'bank' -> 'dashboard', old 'connect' -> 'connections'
+  if (saved === 'bank') return 'dashboard'
+  if (saved === 'connect') return 'connections'
+  return READ_ONLY ? 'dashboard' : 'overview'
 }
 
 export function App() {
@@ -140,11 +147,17 @@ export function App() {
                           : 'text-muted-foreground hover:bg-white/[0.045] hover:text-foreground'
                       }`}
                     >
-                      {READ_ONLY &&
-                        (item.id === 'connect' ? (
-                          <Plus className="size-4 shrink-0" />
+                      {(
+                        item.id === 'dashboard' ? (
+                          <Layout className="size-4 shrink-0" />
+                        ) : item.id === 'accounts' ? (
+                          <Activity className="size-4 shrink-0" />
+                        ) : item.id === 'investments' ? (
+                          <TrendingUp className="size-4 shrink-0" />
                         ) : item.id === 'bitcoin' ? (
                           <Bitcoin className="size-4 shrink-0" />
+                        ) : item.id === 'connections' ? (
+                          <Link className="size-4 shrink-0" />
                         ) : (
                           <Landmark className="size-4 shrink-0" />
                         ))}
@@ -207,14 +220,31 @@ export function App() {
             <div className="md:p-2 md:pl-0 min-w-0 flex-1">
               <main className="ob-window-panel min-h-[calc(100vh-58px)] md:min-h-[calc(100vh-16px)] md:rounded-[18px] px-4 py-6 sm:px-8 sm:py-8">
                 <div className="mx-auto max-w-[960px]">
-                  {view === 'bank' ? (
-                    <BankView onConnect={() => navigate('connect')} onOpenBitcoin={() => navigate('bitcoin')} />
-                  ) : view === 'bitcoin' ? (
-                    <BitcoinView />
-                  ) : view === 'connect' ? (
-                    <ConnectBankView onDone={() => navigate(READ_ONLY ? 'bank' : 'overview')} />
+                  {READ_ONLY ? (
+                    view === 'dashboard' ? (
+                      <DashboardView
+                        onOpenAccounts={() => navigate('accounts')}
+                        onOpenInvestments={() => navigate('investments')}
+                        onOpenBitcoin={() => navigate('bitcoin')}
+                        onManageConnections={() => navigate('connections')}
+                      />
+                    ) : view === 'accounts' ? (
+                      <AccountsView />
+                    ) :                     view === 'investments' ? (
+                      <InvestmentsView onOpenConnections={() => navigate('connections')} />
+                    ) : view === 'bitcoin' ? (
+                      <BitcoinView />
+                    ) : view === 'connections' ? (
+                      <ConnectionsView />
+                    ) : (
+                      <LegacyViewHost view={view as LegacyView} version={version} />
+                    )
                   ) : (
-                    <LegacyViewHost view={view} version={version} />
+                    view === 'bitcoin' ? (
+                      <BitcoinView />
+                    ) : (
+                      <LegacyViewHost view={view as LegacyView} version={version} />
+                    )
                   )}
                 </div>
               </main>

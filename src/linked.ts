@@ -52,6 +52,7 @@ export type Linked = {
   institutions: Array<{ id: string; institutionId: string; name: string; status: string; updatedAt: string }>
   accounts: LinkedAccount[]
   transactions: LinkedTx[]
+  investmentTransactions: LinkedTx[]
   holdings: LinkedHolding[]
   history: Array<{ at: string; accounts: number; received: number; added: number }>
 }

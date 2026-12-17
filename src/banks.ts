@@ -151,9 +151,10 @@ export async function fetchPlaidStatus(): Promise<PlaidStatus | null> {
   return r.status === 200 ? (r.data as PlaidStatus) : null
 }
 
-/** Create a Plaid Link token for the app to open Plaid Link. */
-export async function createPlaidLinkToken(): Promise<PlaidLinkToken | null> {
-  const r = await call('POST', '/api/plaid/link-token')
+/** Create a Plaid Link token for the app to open Plaid Link.
+ *  When `itemId` is given, creates an update-mode token for that item. */
+export async function createPlaidLinkToken(itemId?: string): Promise<PlaidLinkToken | null> {
+  const r = await call('POST', '/api/plaid/link-token', itemId ? { item_id: itemId } : undefined)
   return r.status === 200 ? (r.data as PlaidLinkToken) : null
 }
 
