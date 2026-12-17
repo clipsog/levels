@@ -202,6 +202,39 @@ export async function disconnectPlaid(removeData?: boolean, itemId?: string): Pr
   return runError(r)
 }
 
+/** Fetch market chart data for a symbol from the local market proxy. */
+export type MarketChartPoint = { t: number; price: number }
+export type MarketChartResult = {
+  ok: boolean
+  symbol: string
+  resolvedSymbol: string
+  currency: string
+  range: string
+  rangeLabel: string
+  marketState: string
+  regularMarketPrice: number | null
+  previousClose: number | null
+  points: MarketChartPoint[]
+  error?: string
+}
+
+export async function fetchMarketChart({
+  symbol,
+  range = '1Y',
+  type = 'equity',
+  currency = 'CAD',
+}: {
+  symbol: string
+  range?: string
+  type?: string
+  currency?: string
+}): Promise<MarketChartResult | null> {
+  const qs = new URLSearchParams({ symbol, range, type, currency }).toString()
+  const r = await call('GET', `/api/market/chart?${qs}`)
+  if (r.status !== 200) return null
+  return r.data as MarketChartResult
+}
+
 /** Two-letter badge text for a bank (no logos are downloaded). */
 export function monogram(name: string): string {
   const words = name.replace(/[^A-Za-zÀ-ÿ ]/g, ' ').split(/\s+/).filter(Boolean)

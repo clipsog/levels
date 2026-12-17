@@ -8,6 +8,7 @@ import { registerSyncRoutes } from './sync-webhook.mjs'
 import { registerLocalSyncRoutes } from './local-sync.mjs'
 import { registerBankRoutes } from './banks.mjs'
 import { registerPlaidRoutes } from './plaid.mjs'
+import { registerMarketRoutes } from './market.mjs'
 import { registerKeychainRoutes } from './keychain.mjs'
 import { registerBitcoinRoutes } from './bitcoin-routes.mjs'
 import { getSyncMode } from './sync-mode.mjs'
@@ -135,6 +136,9 @@ registerBankRoutes(app, { loadLinked: async () => (await loadState(LINKED_KEY)) 
 
 /** Plaid integration: Link token, token exchange, sync, disconnect. Loopback only. */
 registerPlaidRoutes(app, { loadLinked: async () => (await loadState(LINKED_KEY)) ?? null, saveLinked: (v) => saveState(LINKED_KEY, v) })
+
+/** Market chart proxy (Yahoo Finance). Loopback only. */
+registerMarketRoutes(app)
 
 /** Start Plaid auto-resync if previously enabled. */
 ;(async () => {
