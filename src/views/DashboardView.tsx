@@ -1,16 +1,18 @@
-import { useMemo, useState, type ReactNode } from 'react'
+import { useMemo, useState, type ReactNode, useEffect } from 'react'
 import { ArrowDownLeft, ArrowRight, ArrowUpRight, Landmark, Plus, RefreshCw } from 'lucide-react'
 import { motion } from 'motion/react'
 import { syncPlaid } from '@/banks'
+import { buildNetWorthSeries, type NetWorthPoint } from '@/banks'
 import { btcText } from '@/bitcoin'
 import { Badge } from '@/components/obsidian/badge'
 import { Button } from '@/components/obsidian/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/obsidian/card'
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/obsidian/empty'
 import { Spinner } from '@/components/obsidian/spinner'
+import { AccountDonutChart } from '@/components/AccountDonutChart'
+import { NetWorthChart } from '@/components/NetWorthChart'
 import { ago, instShort, linked } from '@/linked'
 import { money } from '@/format'
-import { WealthSplit } from '@/components/WealthSplit'
 import { s } from '@/store'
 
 type DashboardViewProps = {
@@ -24,6 +26,10 @@ export function DashboardView({ onOpenAccounts, onOpenInvestments, onOpenBitcoin
   const l = linked()
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState('')
+  const [nwRange, setNwRange] = useState<string>('1Y')
+  const [nwPoints, setNwPoints] = useState<NetWorthPoint[]>([])
+  const [nwRangeLabel, setNwRangeLabel] = useState<string>('past year')
+  const [nwLoading, setNwLoading] = useState(false)
 
   const accounts = useMemo(() => (l ? l.accounts : []), [l])
   const transactions = useMemo(() => (l ? l.transactions : []), [l])
@@ -40,6 +46,8 @@ export function DashboardView({ onOpenAccounts, onOpenInvestments, onOpenBitcoin
   const holdingCount = holdings.length
   const btcSats = bitcoinWallets.reduce((sum, w) => sum + (w.snapshot?.balance.total ?? 0), 0)
 
+  const currency = (cashAccounts[0]?.currency || 'CAD')
+
   const recentTxs = useMemo(() => {
     return [...transactions]
       .sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0))
@@ -48,6 +56,65 @@ export function DashboardView({ onOpenAccounts, onOpenInvestments, onOpenBitcoin
 
   const institutions = useMemo(() => (l ? l.institutions : []), [l])
   const plaidInstitutions = institutions.filter((i) => i.institutionId === 'plaid' || i.id === 'plaid')
+
+  useEffect(() => {
+    let cancelled = false
+    setNwLoading(true)
+    async function load() {
+      if (!l) {
+        setNwLoading(false)
+        return
+      }
+      try {
+        const res = await buildNetWorthSeries({
+          history: l.history ?? [],
+          holdings: (l.holdings ?? []).map((h) => ({ ticker: h.ticker, qty: h.qty })),
+          cash: cashTotal,
+          debt: debtTotal,
+          range: nwRange,
+        })
+        if (!cancelled) {
+          setNwPoints(res.points ?? [])
+          setNwRangeLabel(res.rangeLabel)
+        }
+      } catch {
+        if (!cancelled) setNwPoints([])
+      } finally {
+        if (!cancelled) setNwLoading(false)
+      }
+    }
+    load()
+    return () => { cancelled = true }
+  }, [l, cashTotal, debtTotal, nwRange])
+
+  const accountSlices = useMemo(() => {
+    const pal = ['#3ddc7a', '#4c9bff', '#a78bfa', '#f59e0b', '#2dd4bf', '#f472b6', '#94a3b8', '#60a5fa']
+    return accounts
+      .filter((a) => a.balance > 0)
+      .map((a, i) => ({
+        id: a.id,
+        label: a.name,
+        sub: instShort(a.institution),
+        value: a.balance,
+        color: pal[i % pal.length],
+        kind: (a.class === 'investment' ? 'investment' : a.class === 'cash' ? 'cash' : 'liability') as 'cash' | 'investment' | 'liability',
+      }))
+  }, [accounts])
+
+  const categorySlices = useMemo(() => {
+    const pal = ['#3ddc7a', '#4c9bff', '#a78bfa', '#f59e0b']
+    const slices: Array<{ id: string; label: string; sub: string; value: number; color: string }> = []
+    if (cashTotal > 0) slices.push({ id: 'cash', label: 'Cash', sub: `${cashAccounts.length} account`, value: cashTotal, color: pal[0] })
+    if (investmentTotal > 0) slices.push({ id: 'investments', label: 'Investments', sub: `${investmentAccounts.length} account`, value: investmentTotal, color: pal[1] })
+    return slices
+  }, [cashTotal, investmentTotal, cashAccounts.length, investmentAccounts.length])
+
+  const totalAssets = cashTotal + investmentTotal
+
+  const onDonutSelect = (slice: { kind?: string }) => {
+    if (slice.kind === 'investment') onOpenInvestments()
+    else onOpenAccounts()
+  }
 
   async function onSyncNow() {
     setBusy(true)
@@ -73,7 +140,7 @@ export function DashboardView({ onOpenAccounts, onOpenInvestments, onOpenBitcoin
       type="button"
       variant="ghost"
       onClick={onClick}
-      className="w-full rounded-xl border border-white/[0.08] bg-white/[0.03] hover:bg-white/[0.07] px-4 py-3.5 text-left transition-colors group"
+      className="w-full rounded-xl border border-white/[0.08] bg-white/[0.03] hover:bg-white/[0.07] px-4 py-3 text-left transition-colors group"
       aria-label={label}
     >
       <div className="flex items-center gap-3">
@@ -125,120 +192,161 @@ export function DashboardView({ onOpenAccounts, onOpenInvestments, onOpenBitcoin
         </div>
       </header>
 
-      {/* Wealth split */}
-      <WealthSplit onOpenBitcoin={onOpenBitcoin} />
-
-      {/* Summary cards grid */}
-      <section aria-label="Summary" className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-        {card(
-          'Cash',
-          money(cashTotal),
-          `${cashAccounts.length} account${cashAccounts.length === 1 ? '' : 's'}`,
-          <Landmark className="size-4" />,
-          onOpenAccounts
-        )}
-        {card(
-          'Investments',
-          money(investmentTotal),
-          `${investmentAccounts.length} account${investmentAccounts.length === 1 ? '' : 's'} · ${holdingCount} holding${holdingCount === 1 ? '' : 's'}`,
-          <Plus className="size-4" />,
-          onOpenInvestments
-        )}
-        {card(
-          'Credit & Debt',
-          money(debtTotal),
-          `${liabilityAccounts.length} account${liabilityAccounts.length === 1 ? '' : 's'}`,
-          <Plus className="size-4" />,
-          onOpenAccounts
-        )}
-        {card(
-          'Bitcoin',
-          bitcoinWallets.length ? `${btcText(btcSats)} BTC` : '—',
-          `${bitcoinWallets.length} wallet${bitcoinWallets.length === 1 ? '' : 's'}`,
-          <Plus className="size-4" />,
-          onOpenBitcoin
-        )}
+      {/* Hero: Net worth */}
+      <section aria-label="Net worth" className="overflow-hidden">
+        <Card className="ob-card-surface">
+          <CardContent className="px-0 py-0">
+            <div className="px-5 pt-4">
+              <NetWorthChart
+                points={nwPoints}
+                range={nwRange}
+                rangeLabel={nwRangeLabel}
+                currency={currency}
+                onRangeChange={setNwRange}
+              />
+              {nwLoading && nwPoints.length === 0 && (
+                <div className="mt-4 px-5 text-xs text-muted-foreground text-center">
+                  Loading net worth…
+                </div>
+              )}
+              {!nwLoading && nwPoints.length === 0 && l && (
+                <div className="mt-4 px-5 text-xs text-muted-foreground text-center">
+                  Sync to build your net-worth history.
+                </div>
+              )}
+            </div>
+          </CardContent>
+        </Card>
       </section>
 
-      {/* Recent activity */}
-      <Card className="ob-card-surface py-4 gap-3">
-        <CardHeader className="px-5 flex flex-row items-center justify-between gap-3">
-          <div className="flex items-center gap-2 min-w-0">
-            <Landmark className="size-3.5 text-[#4c9bff] shrink-0" />
-            <div className="min-w-0">
-              <CardTitle className="text-sm font-medium text-foreground">Recent activity</CardTitle>
-              <CardDescription className="text-xs">Latest transactions</CardDescription>
-            </div>
+      {/* Middle row: donut + summary cards */}
+      <section aria-label="Assets" className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+        <div className="lg:col-span-5">
+          <Card className="ob-card-surface">
+            <CardContent className="px-5 pb-4">
+              <AccountDonutChart
+                accountSlices={accountSlices}
+                categorySlices={categorySlices}
+                total={totalAssets}
+                onSelect={onDonutSelect}
+              />
+            </CardContent>
+          </Card>
+        </div>
+        <div className="lg:col-span-7">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            {card(
+              'Cash',
+              money(cashTotal),
+              `${cashAccounts.length} account${cashAccounts.length === 1 ? '' : 's'}`,
+              <Landmark className="size-4" />,
+              onOpenAccounts
+            )}
+            {card(
+              'Investments',
+              money(investmentTotal),
+              `${investmentAccounts.length} account${investmentAccounts.length === 1 ? '' : 's'} · ${holdingCount} holding${holdingCount === 1 ? '' : 's'}`,
+              <Plus className="size-4" />,
+              onOpenInvestments
+            )}
+            {card(
+              'Credit & Debt',
+              money(debtTotal),
+              `${liabilityAccounts.length} account${liabilityAccounts.length === 1 ? '' : 's'}`,
+              <Plus className="size-4" />,
+              onOpenAccounts
+            )}
+            {card(
+              'Bitcoin',
+              bitcoinWallets.length ? `${btcText(btcSats)} BTC` : '—',
+              `${bitcoinWallets.length} wallet${bitcoinWallets.length === 1 ? '' : 's'}`,
+              <Plus className="size-4" />,
+              onOpenBitcoin
+            )}
           </div>
-          <Button type="button" size="sm" variant="outline" onClick={onOpenAccounts} className="shrink-0">
-            <ArrowRight className="size-3.5" /> View all
-          </Button>
-        </CardHeader>
-        <CardContent className="px-5">
-          {recentTxs.length === 0 ? (
-            <Empty className="border border-dashed border-white/10 py-8">
-              <EmptyHeader>
-                <EmptyMedia variant="icon" className="bg-white/[0.06] text-foreground">
-                  <Landmark className="size-5" />
-                </EmptyMedia>
-                <EmptyTitle>No recent activity</EmptyTitle>
-                <EmptyDescription>Sync your bank to see recent transactions here.</EmptyDescription>
-              </EmptyHeader>
-            </Empty>
-          ) : (
-            <ul className="divide-y divide-white/[0.05]">
-              {recentTxs.map((t) => {
-                const acct = accounts.find((a) => a.id === t.accountId)
-                const isIn = t.amount > 0
-                return (
-                  <li key={t.id} className="flex items-center gap-3 px-2 py-2.5 rounded-xl transition-colors hover:bg-white/[0.03] flex-wrap sm:flex-nowrap">
-                    <span
-                      aria-hidden="true"
-                      className={`grid place-items-center size-7 rounded-[9px] shrink-0 ${
-                        isIn ? 'bg-[#2ecc71]/12 text-[#3ddc7a]' : 'bg-white/[0.055] text-muted-foreground'
-                      }`}
-                    >
-                      {isIn ? <ArrowDownLeft className="size-3.5" /> : <ArrowUpRight className="size-3.5" />}
-                    </span>
-                    <div className="min-w-0 flex-1 basis-[55%] sm:basis-auto">
-                      <div className="text-sm font-medium text-white/92 truncate">{t.merchant || t.name}</div>
-                      <div className="text-xs text-muted-foreground truncate mt-0.5">
-                        {[dateText(t.date), acct?.name, t.pending ? 'Pending' : ''].filter(Boolean).join(' · ')}
-                      </div>
-                    </div>
-                    <span className={`num shrink-0 text-right font-semibold text-[0.85rem] ${
-                      isIn ? 'text-[#3ddc7a]' : 'text-white/92'
-                    }`}>
-                      {isIn ? '+' : ''}{money(Math.abs(t.amount))}
-                    </span>
-                  </li>
-                )
-              })}
-            </ul>
-          )}
-        </CardContent>
-      </Card>
+        </div>
+      </section>
 
-      {/* Connected institutions strip */}
-      <Card className="ob-card-surface py-4">
-        <CardContent className="px-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5">
-            <Landmark className="size-3.5 text-[#4c9bff] shrink-0" />
-            <div className="min-w-0">
-              <div className="text-sm font-medium text-foreground">
-                {institutions.length} connected institution{institutions.length === 1 ? '' : 's'}
-                {plaidInstitutions.length > 0 ? ` · ${plaidInstitutions.length} via Plaid` : ''}
-              </div>
-              <div className="text-xs text-muted-foreground">
-                {institutions.map((i) => instShort(i.name)).join(', ') || 'None yet'}
+      {/* Bottom row: recent activity + connected institutions */}
+      <section className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <Card className="ob-card-surface py-4 gap-3">
+          <CardHeader className="px-5 flex flex-row items-center justify-between gap-3">
+            <div className="flex items-center gap-2 min-w-0">
+              <Landmark className="size-3.5 text-[#4c9bff] shrink-0" />
+              <div className="min-w-0">
+                <CardTitle className="text-sm font-medium text-foreground">Recent activity</CardTitle>
+                <CardDescription className="text-xs">Latest transactions</CardDescription>
               </div>
             </div>
-          </div>
-          <Button type="button" size="sm" variant="outline" onClick={onManageConnections} className="shrink-0">
-            <Plus className="size-3.5" /> Manage connections
-          </Button>
-        </CardContent>
-      </Card>
+            <Button type="button" size="sm" variant="outline" onClick={onOpenAccounts} className="shrink-0">
+              <ArrowRight className="size-3.5" /> View all
+            </Button>
+          </CardHeader>
+          <CardContent className="px-5">
+            {recentTxs.length === 0 ? (
+              <Empty className="border border-dashed border-white/10 py-8">
+                <EmptyHeader>
+                  <EmptyMedia variant="icon" className="bg-white/[0.06] text-foreground">
+                    <Landmark className="size-5" />
+                  </EmptyMedia>
+                  <EmptyTitle>No recent activity</EmptyTitle>
+                  <EmptyDescription>Sync your bank to see recent transactions here.</EmptyDescription>
+                </EmptyHeader>
+              </Empty>
+            ) : (
+              <ul className="divide-y divide-white/[0.05]">
+                {recentTxs.map((t) => {
+                  const acct = accounts.find((a) => a.id === t.accountId)
+                  const isIn = t.amount > 0
+                  return (
+                    <li key={t.id} className="flex items-center gap-3 px-2 py-2.5 rounded-xl transition-colors hover:bg-white/[0.03] flex-wrap sm:flex-nowrap">
+                      <span
+                        aria-hidden="true"
+                        className={`grid place-items-center size-7 rounded-[9px] shrink-0 ${
+                          isIn ? 'bg-[#2ecc71]/12 text-[#3ddc7a]' : 'bg-white/[0.055] text-muted-foreground'
+                        }`}
+                      >
+                        {isIn ? <ArrowDownLeft className="size-3.5" /> : <ArrowUpRight className="size-3.5" />}
+                      </span>
+                      <div className="min-w-0 flex-1 basis-[55%] sm:basis-auto">
+                        <div className="text-sm font-medium text-white/92 truncate">{t.merchant || t.name}</div>
+                        <div className="text-xs text-muted-foreground truncate mt-0.5">
+                          {[dateText(t.date), acct?.name, t.pending ? 'Pending' : ''].filter(Boolean).join(' · ')}
+                        </div>
+                      </div>
+                      <span className={`num shrink-0 text-right font-semibold text-[0.85rem] ${
+                        isIn ? 'text-[#3ddc7a]' : 'text-white/92'
+                      }`}>
+                        {isIn ? '+' : ''}{money(Math.abs(t.amount))}
+                      </span>
+                    </li>
+                  )
+                })}
+              </ul>
+            )}
+          </CardContent>
+        </Card>
+
+        <Card className="ob-card-surface py-4">
+          <CardContent className="px-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <Landmark className="size-3.5 text-[#4c9bff] shrink-0" />
+              <div className="min-w-0">
+                <div className="text-sm font-medium text-foreground">
+                  {institutions.length} connected institution{institutions.length === 1 ? '' : 's'}
+                  {plaidInstitutions.length > 0 ? ` · ${plaidInstitutions.length} via Plaid` : ''}
+                </div>
+                <div className="text-xs text-muted-foreground">
+                  {institutions.map((i) => instShort(i.name)).join(', ') || 'None yet'}
+                </div>
+              </div>
+            </div>
+            <Button type="button" size="sm" variant="outline" onClick={onManageConnections} className="shrink-0">
+              <Plus className="size-3.5" /> Manage connections
+            </Button>
+          </CardContent>
+        </Card>
+      </section>
     </motion.div>
   )
 }

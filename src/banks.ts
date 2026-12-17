@@ -235,6 +235,119 @@ export async function fetchMarketChart({
   return r.data as MarketChartResult
 }
 
+export type NetWorthPoint = { t: number; netWorth: number }
+
+const NETWORTH_RANGE_LABEL: Record<string, string> = {
+  '1W': 'past week',
+  '1M': 'past month',
+  '3M': 'past 3 months',
+  '6M': 'past 6 months',
+  YTD: 'year to date',
+  '1Y': 'past year',
+  ALL: 'all time',
+}
+
+const NETWORTH_FETCH_RANGE: Record<string, string> = {
+  '1W': '1M',
+  '1M': '1M',
+  '3M': '3M',
+  '6M': '6M',
+  YTD: 'YTD',
+  '1Y': '1Y',
+  ALL: '10Y',
+}
+
+function rangeStartMs(range: string, now: number): number {
+  const day = 86_400_000
+  switch (range) {
+    case '1W': return now - 7 * day
+    case '1M': return now - 30 * day
+    case '3M': return now - 90 * day
+    case '6M': return now - 180 * day
+    case '1Y': return now - 365 * day
+    case 'YTD': {
+      const y = new Date(now).getUTCFullYear()
+      return new Date(Date.UTC(y, 0, 1)).getTime()
+    }
+    case 'ALL':
+    default: return 0
+  }
+}
+
+/** Build a historical net-worth series by combining recorded snapshots with
+ * market price history for non-cash holdings (scaled by quantity) plus current
+ * cash minus debt. Timestamps are strictly ascending and deduplicated. */
+export async function buildNetWorthSeries({
+  history,
+  holdings,
+  cash,
+  debt,
+  range,
+  currency = 'CAD',
+}: {
+  history: Array<{ at: string; netWorth?: number }>
+  holdings: Array<{ ticker: string; qty: number }>
+  cash: number
+  debt: number
+  range: string
+  currency?: string
+}): Promise<{ ok: boolean; points: NetWorthPoint[]; range: string; rangeLabel: string }> {
+  const now = Date.now()
+  const startMs = rangeStartMs(range, now)
+  const fetchRange = NETWORTH_FETCH_RANGE[range] ?? '1Y'
+
+  // Ground-truth anchors from recorded history (within range), ascending.
+  const anchors = history
+    .filter((h) => h.netWorth != null && Number.isFinite(h.netWorth))
+    .map((h) => ({ t: Date.parse(h.at), netWorth: h.netWorth }))
+    .filter((h) => Number.isFinite(h.t) && h.t >= startMs && h.t <= now)
+    .sort((a, b) => a.t - b.t)
+
+  const holdingSeries: Array<{ qty: number; points: MarketChartPoint[] }> = []
+  for (const h of holdings.filter((h) => h.ticker && h.qty > 0)) {
+    const res = await fetchMarketChart({ symbol: h.ticker, range: fetchRange, type: 'equity', currency })
+    if (!res || !res.ok || !res.points.length) continue
+    holdingSeries.push({ qty: h.qty, points: res.points.filter((p) => p.t >= startMs && p.t <= now) })
+  }
+
+  const tsSet = new Set<number>()
+  anchors.forEach((a) => tsSet.add(a.t))
+  holdingSeries.forEach((s) => s.points.forEach((p) => tsSet.add(p.t)))
+  tsSet.add(now)
+  const times = [...tsSet].sort((a, b) => a - b)
+
+  // Subsample if too many points for the chart to stay snappy.
+  const maxPoints = 600
+  let step = 1
+  if (times.length > maxPoints) step = Math.ceil(times.length / maxPoints)
+
+  const points: NetWorthPoint[] = []
+  const lastIdx = holdingSeries.map(() => 0)
+  for (let i = 0; i < times.length; i += step) {
+    const t = times[i]
+    let inv = 0
+    holdingSeries.forEach((s, si) => {
+      const pts = s.points
+      let idx = lastIdx[si]
+      while (idx + 1 < pts.length && pts[idx + 1].t <= t) idx++
+      lastIdx[si] = idx
+      if (pts.length && idx < pts.length && pts[idx].t <= t) {
+        inv += s.qty * pts[idx].price
+      }
+    })
+    const anchor = anchors.find((a) => a.t === t)
+    const netWorth = anchor != null ? (anchor.netWorth ?? 0) : inv + cash - debt
+    points.push({ t, netWorth })
+  }
+
+  return {
+    ok: points.length > 0,
+    points,
+    range,
+    rangeLabel: NETWORTH_RANGE_LABEL[range] ?? range,
+  }
+}
+
 /** Two-letter badge text for a bank (no logos are downloaded). */
 export function monogram(name: string): string {
   const words = name.replace(/[^A-Za-zÀ-ÿ ]/g, ' ').split(/\s+/).filter(Boolean)

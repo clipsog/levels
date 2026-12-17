@@ -73,9 +73,9 @@ export function mergeLinked(prev, inc) {
   const tx = mergeById(p.transactions, inc.transactions)
   const inv = mergeById(p.investmentTransactions, inc.investmentTransactions)
   const incHoldings = Array.isArray(inc.holdings) ? inc.holdings : []
+  let holdings = incHoldings
   let institutions = inc.institutions
   let accounts = inc.accounts
-  let holdings = incHoldings
   if (perBank) {
     const keptAccounts = (p.accounts ?? []).filter((a) => a.institutionId !== instId)
     const keptIds = new Set(keptAccounts.map((a) => a.id))
@@ -83,6 +83,20 @@ export function mergeLinked(prev, inc) {
     accounts = [...keptAccounts, ...inc.accounts]
     holdings = [...(p.holdings ?? []).filter((h) => keptIds.has(h.accountId)), ...incHoldings]
   }
+
+  // Net-worth snapshot for the history entry (cash + investments - debt).
+  const syncAccounts = Array.isArray(inc.accounts) ? inc.accounts : []
+  const cash = syncAccounts
+    .filter((a) => a && a.class === 'cash')
+    .reduce((sum, a) => sum + Number(a.balance || 0), 0)
+  const investments = syncAccounts
+    .filter((a) => a && a.class === 'investment')
+    .reduce((sum, a) => sum + Number(a.balance || 0), 0)
+  const debt = syncAccounts
+    .filter((a) => a && a.class === 'liability')
+    .reduce((sum, a) => sum + Number(a.balance || 0), 0)
+  const netWorth = cash + investments - debt
+
   // Remove transactions that the source reports as removed (e.g. Plaid /transactions/sync removed array).
   const removedIds = new Set(Array.isArray(inc.removedTransactionIds) ? inc.removedTransactionIds : [])
   const removedCount = removedIds.size
@@ -98,6 +112,10 @@ export function mergeLinked(prev, inc) {
     added: tx.added,
     removed: removedCount,
     window: [windowFrom, windowTo],
+    netWorth,
+    cash,
+    investments,
+    debt,
   }
   return {
     version: 1,

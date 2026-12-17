@@ -54,7 +54,7 @@ export type Linked = {
   transactions: LinkedTx[]
   investmentTransactions: LinkedTx[]
   holdings: LinkedHolding[]
-  history: Array<{ at: string; accounts: number; received: number; added: number }>
+  history: Array<{ at: string; accounts: number; received: number; added: number; netWorth?: number; cash?: number; investments?: number; debt?: number }>
 }
 
 let linkedData: Linked | null = null
