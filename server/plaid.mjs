@@ -177,12 +177,12 @@ export function registerPlaidRoutes(app, { loadLinked, saveLinked, port = 8787 }
   app.post('/api/plaid/exchange-token', async (req, res) => {
     try {
       if (!(await requireConfigured(res))) return
-      const { public_token } = req.body ?? {}
+      const { public_token, institution_name, institution_id } = req.body ?? {}
       if (!public_token || typeof public_token !== 'string') {
         res.status(400).json({ error: 'public_token is required' })
         return
       }
-      const out = await exchangePublicToken(public_token)
+      const out = await exchangePublicToken(public_token, { institutionName: institution_name, institutionId: institution_id })
       res.json({ ok: true, ...out })
     } catch (err) {
       res.status(500).json({ error: String(err) })

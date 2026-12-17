@@ -36,6 +36,8 @@ import {
   hasPlaidAccessToken,
   isPlaidConfigured,
   getPlaidItemIds,
+  getPlaidItemsMeta,
+  setPlaidItemMeta,
   tokenAccount,
 } from '../keychain-plaid.mjs'
 
@@ -393,12 +395,30 @@ export async function listAccounts(_page, { fetchImpl = fetch } = {}) {
   for (const [itemId, accessToken] of Object.entries(resolved.tokens)) {
     try {
       const data = await plaidApi('/accounts/get', { access_token: accessToken }, { fetchImpl })
-      const institutionName = data.institution?.name ?? 'Plaid'
+      const metaMap = getPlaidItemsMeta()
+      let institutionName = data.institution?.name ?? data.item?.institution_name ?? metaMap[itemId]?.institutionName ?? null
+      if (!institutionName) {
+        try {
+          const itemData = await plaidApi('/item/get', { access_token: accessToken }, { fetchImpl })
+          institutionName = itemData.item?.institution_name ?? null
+        } catch { /* ignore */ }
+      }
+      institutionName = institutionName ?? 'Plaid'
+      const itemAccountSummaries = []
       for (let i = 0; i < (data.accounts ?? []).length; i++) {
         const acc = normalizePlaidAccount(data.accounts[i], institutionName, i, usedIds)
-        if (acc) accounts.push(acc)
-        else txOnly.push({ id: `plaid:unknown-${i}`, name: String(data.accounts[i]?.name ?? 'Account'), reason: 'balance-unreadable' })
+        if (acc) {
+          accounts.push(acc)
+          itemAccountSummaries.push({ name: acc.name, subtype: acc.subtype, type: acc.type })
+        } else {
+          txOnly.push({ id: `plaid:unknown-${i}`, name: String(data.accounts[i]?.name ?? 'Account'), reason: 'balance-unreadable' })
+        }
       }
+      setPlaidItemMeta(itemId, {
+        institutionName,
+        institutionId: data.item?.institution_id ?? metaMap[itemId]?.institutionId ?? null,
+        accounts: itemAccountSummaries,
+      })
     } catch {
       // Item may need re-auth; skip it and continue with others.
     }
@@ -563,12 +583,18 @@ export async function createLinkToken({ itemId, fetchImpl = fetch } = {}) {
 }
 
 /** Exchange a public_token for an access_token and store it in the Keychain. */
-export async function exchangePublicToken(publicToken, { fetchImpl = fetch } = {}) {
+export async function exchangePublicToken(publicToken, { institutionName, institutionId, fetchImpl = fetch } = {}) {
   const data = await plaidApi('/item/public_token/exchange', { public_token: publicToken }, { fetchImpl })
   const accessToken = data.access_token
   const itemId = data.item_id
   await setPlaidAccessToken(accessToken, itemId)
+  if (institutionName) {
+    const prev = getPlaidItemsMeta()[itemId] ?? {}
+    setPlaidItemMeta(itemId, { ...prev, institutionName, institutionId: institutionId ?? prev.institutionId ?? null, accounts: prev.accounts ?? [] })
+  }
   syncCache = null
+  holdingsCache = null
+  investmentTxCache = null
   clearCursor(itemId) // new item: start with a full sync
   return { access_token: accessToken, item_id: itemId }
 }
@@ -614,7 +640,16 @@ export async function status() {
   const resolved = await resolveAccessTokens()
   const connected = resolved.mode !== 'none' && Object.keys(resolved.tokens).length > 0
   const itemIds = resolved.mode === 'multi' ? await getPlaidItemIds() : (resolved.mode === 'legacy' ? ['legacy'] : [])
-  return { configured, connected, itemIds, hasCursor: await hasAnyCursor() }
+  const metaMap = getPlaidItemsMeta()
+  const items = itemIds.map((itemId) => {
+    const m = metaMap[itemId]
+    return {
+      itemId,
+      institutionName: m?.institutionName ?? 'Connected institution',
+      accounts: Array.isArray(m?.accounts) ? m.accounts : [],
+    }
+  })
+  return { configured, connected, itemIds, items, hasCursor: await hasAnyCursor() }
 }
 
 /** Standard provider interface (default export) so Plaid registers with the provider registry. */

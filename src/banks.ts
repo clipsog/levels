@@ -103,12 +103,19 @@ export async function submitTwofaCode(bankId: string, code: string): Promise<str
 
 /** Plaid integration. */
 
+export type PlaidConnectedItem = {
+  itemId: string
+  institutionName: string
+  accounts: Array<{ name: string; subtype: string; type: string }>
+}
+
 export type PlaidStatus = {
   ok: boolean
   configured: boolean
   connected: boolean
   hasCursor: boolean
   itemIds: string[]
+  items?: PlaidConnectedItem[]
 }
 
 export type PlaidLinkToken = {
@@ -159,8 +166,15 @@ export async function createPlaidLinkToken(itemId?: string): Promise<PlaidLinkTo
 }
 
 /** Exchange a Plaid Link public_token for an access_token, stored in the macOS Keychain. */
-export async function exchangePlaidPublicToken(publicToken: string): Promise<PlaidExchangeToken | null> {
-  const r = await call('POST', '/api/plaid/exchange-token', { public_token: publicToken })
+export async function exchangePlaidPublicToken(
+  publicToken: string,
+  institution?: { name?: string; id?: string },
+): Promise<PlaidExchangeToken | null> {
+  const r = await call('POST', '/api/plaid/exchange-token', {
+    public_token: publicToken,
+    institution_name: institution?.name,
+    institution_id: institution?.id,
+  })
   return r.status === 200 ? (r.data as PlaidExchangeToken) : null
 }
 

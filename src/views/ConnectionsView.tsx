@@ -76,7 +76,7 @@ export function ConnectionsView() {
         onSuccess: async (publicToken: string, metadata: any) => {
           setPlaidBusy(true)
           try {
-            const out = await exchangePlaidPublicToken(publicToken)
+            const out = await exchangePlaidPublicToken(publicToken, { name: metadata?.institution?.name, id: metadata?.institution?.institution_id })
             if (!out || !out.access_token) throw new Error('Failed to exchange Plaid public token.')
             setPlaidMsg(`Connected: ${metadata?.institution?.name ?? 'Plaid institution'}`)
             await syncPlaid()
@@ -212,9 +212,9 @@ export function ConnectionsView() {
   }
 
   const itemIds = plaidStatusData?.itemIds ?? []
+  const connectedItems = plaidStatusData?.items ?? itemIds.map((itemId) => ({ itemId, institutionName: 'Connected institution', accounts: [] }))
   const anyRunning = plaidBusy || autosyncBusy
-  const accounts = l ? l.accounts.filter((a) => a.institutionId === 'plaid' || a.institutionId === 'plaid') : []
-  const plaidInstitutions = (l?.institutions ?? []).filter((i) => i.institutionId === 'plaid' || i.id === 'plaid')
+  const accounts = l ? l.accounts.filter((a) => a.institutionId === 'plaid') : []
 
   return (
     <Card className="ob-card-surface py-5 gap-3">
@@ -254,7 +254,7 @@ export function ConnectionsView() {
           <>
             <div className="mb-3 flex items-center justify-between gap-3">
               <div className="text-sm text-foreground">
-                {itemIds.length} connected Plaid item{itemIds.length === 1 ? '' : 's'} · {accounts.length} account{accounts.length === 1 ? '' : 's'}
+                {connectedItems.length} connected institution{connectedItems.length === 1 ? '' : 's'} · {accounts.length} account{accounts.length === 1 ? '' : 's'}
               </div>
               <Button
                 type="button"
@@ -269,57 +269,62 @@ export function ConnectionsView() {
               </Button>
             </div>
             <ul className="divide-y divide-white/[0.07]">
-              {itemIds.map((itemId) => (
-                <li key={itemId} className="py-3 flex items-center justify-between gap-3">
-                  <div className="min-w-0 flex-1">
-                    <div className="text-sm font-medium text-foreground truncate">Plaid item {itemId.slice(0, 8)}…</div>
-                    <div className="text-xs text-muted-foreground">
-                      Plaid · Synced {l ? ago(l.syncedAt) : 'never'} · {accounts.length} account{accounts.length === 1 ? '' : 's'}
+              {connectedItems.map((item) => {
+                const label = item.institutionName.replace(/\s*-\s*Personal$/i, '')
+                const accNames = item.accounts.map((a) => a.name)
+                return (
+                  <li key={item.itemId} className="py-3 flex items-center justify-between gap-3">
+                    <div className="min-w-0 flex-1">
+                      <div className="text-sm font-medium text-foreground truncate">{label}</div>
+                      {accNames.length > 0 && (
+                        <div className="text-xs text-white/75 truncate mt-0.5">
+                          {accNames.join(' · ')}
+                        </div>
+                      )}
+                      <div className="text-xs text-muted-foreground mt-0.5">
+                        via Plaid · Synced {l ? ago(l.syncedAt) : 'never'} · {item.accounts.length || accounts.length} account{(item.accounts.length || accounts.length) === 1 ? '' : 's'}
+                      </div>
                     </div>
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      disabled={anyRunning}
-                      onClick={syncAllPlaid}
-                      className="shrink-0 text-[0.75rem] px-2.5"
-                    >
-                      Sync
-                    </Button>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="ghost"
-                      disabled={anyRunning}
-                      onClick={() => void reconnectPlaid(itemId)}
-                      className="shrink-0 text-[0.75rem] px-2.5 text-muted-foreground hover:text-[#4c9bff]"
-                      title="Re-link in update mode (grants missing consent, e.g. investments)"
-                    >
-                      Reconnect
-                    </Button>
-                    <Button
-                      type="button"
-                      size="icon-sm"
-                      variant="ghost"
-                      disabled={anyRunning}
-                      aria-label={`Disconnect Plaid item ${itemId.slice(0, 8)}`}
-                      title="Disconnect"
-                      onClick={() => void disconnectPlaidItem(itemId)}
-                      className="text-muted-foreground hover:text-[#f07a6a]"
-                    >
-                      <Unplug className="size-3.5" />
-                    </Button>
-                  </div>
-                </li>
-              ))}
+                    <div className="flex items-center gap-1.5">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={anyRunning}
+                        onClick={syncAllPlaid}
+                        className="shrink-0 text-[0.75rem] px-2.5"
+                      >
+                        Sync
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        disabled={anyRunning}
+                        onClick={() => void reconnectPlaid(item.itemId)}
+                        className="shrink-0 text-[0.75rem] px-2.5 text-muted-foreground hover:text-[#4c9bff]"
+                        title="Re-link in update mode (grants missing consent, e.g. investments)"
+                      >
+                        Reconnect
+                      </Button>
+                      <Button
+                        type="button"
+                        size="icon-sm"
+                        variant="ghost"
+                        disabled={anyRunning}
+                        aria-label={`Disconnect ${label}`}
+                        title={`Disconnect ${label}`}
+                        onClick={() => void disconnectPlaidItem(item.itemId)}
+                        className="text-muted-foreground hover:text-[#f07a6a]"
+                      >
+                        <Unplug className="size-3.5" />
+                      </Button>
+                    </div>
+                  </li>
+                )
+              })}
             </ul>
-            {plaidInstitutions.length > 0 && (
-              <p className="mt-3 text-xs text-muted-foreground">
-                Institutions: {plaidInstitutions.map((i) => i.name.replace(/\s*-\s*Personal$/i, '')).join(', ')}.
-              </p>
-            )}
+
           </>
         )}
         {plaidStatusData && plaidStatusData.configured && itemIds.length === 0 && (
