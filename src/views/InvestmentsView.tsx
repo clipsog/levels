@@ -7,12 +7,21 @@ import { Button } from '@/components/obsidian/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/obsidian/card'
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/obsidian/empty'
 import { Spinner } from '@/components/obsidian/spinner'
-import { ago, instShort, linked } from '@/linked'
+import {
+  ago,
+  instShort,
+  linked,
+  type HoldingDisplayMode,
+  type HoldingTimeframe,
+  loadHoldingViewPrefs,
+} from '@/linked'
 import { money } from '@/format'
 import { fetchMarketChart, type MarketChartResult } from '@/banks'
 import type { LinkedHolding } from '@/linked'
 import { useHoldingsQuotes } from '@/components/holdings/useHoldingsQuotes'
+import { useHoldingsTimeframeReturns } from '@/components/holdings/useHoldingsTimeframeReturns'
 import { HoldingItem } from '@/components/holdings/HoldingItem'
+import { ViewControls } from '@/components/holdings/ViewControls'
 
 export function InvestmentsView({ onOpenConnections }: { onOpenConnections: () => void }) {
   const l = linked()
@@ -59,6 +68,16 @@ export function InvestmentsView({ onOpenConnections }: { onOpenConnections: () =
 
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [range, setRange] = useState<string>('1Y')
+  const [mode, setMode] = useState<HoldingDisplayMode>('value')
+  const [timeframe, setTimeframe] = useState<HoldingTimeframe>('1D')
+
+  // Load persisted view prefs.
+  useEffect(() => {
+    const prefs = loadHoldingViewPrefs()
+    setMode(prefs.mode)
+    setTimeframe(prefs.timeframe)
+  }, [])
+
   const [chartData, setChartData] = useState<MarketChartResult | null>(null)
   const [chartLoading, setChartLoading] = useState(false)
   const [chartError, setChartError] = useState('')
@@ -76,6 +95,9 @@ export function InvestmentsView({ onOpenConnections }: { onOpenConnections: () =
 
   // Live quotes for all held tickers, refreshed on a 30s poll interval.
   const quotes = useHoldingsQuotes(holdings)
+
+  // Timeframe-based returns for all held tickers.
+  const timeframeReturns = useHoldingsTimeframeReturns(holdings, timeframe)
 
   const selected = useMemo(() => holdings.find((h) => h.id === selectedId) ?? holdings[0] ?? null, [holdings, selectedId])
 
@@ -272,6 +294,14 @@ export function InvestmentsView({ onOpenConnections }: { onOpenConnections: () =
             </CardContent>
           </Card>
 
+          {/* View mode + timeframe controls */}
+          <ViewControls
+            mode={mode}
+            timeframe={timeframe}
+            onModeChange={setMode}
+            onTimeframeChange={setTimeframe}
+          />
+
           {/* Holdings table, grouped by investment account */}
           <section aria-label="Holdings">
             {accounts.map((a) => {
@@ -304,9 +334,13 @@ export function InvestmentsView({ onOpenConnections }: { onOpenConnections: () =
                           <tr className="text-xs text-muted-foreground">
                             <th className="text-left pb-2 pr-4">Security</th>
                             <th className="text-left pb-2 pr-4">Ticker</th>
-                            <th className="text-right pb-2 pr-4">Price</th>
-                            <th className="text-right pb-2 pr-4">Daily return</th>
-                            <th className="text-right pb-2 pr-4">Type</th>
+                            <th
+                              className="text-right pb-2 pr-4"
+                              title={mode === 'return' ? `Return over ${timeframe}` : 'Current market value'}
+                            >
+                              {mode === 'return' ? `Return ${timeframe}` : 'Current Value'}
+                            </th>
+                            <th className="text-right pb-2 pr-4 text-muted-foreground">Type</th>
                             <th className="text-right pb-2 pr-4">Qty</th>
                             <th className="text-right pb-2 pr-4">Cost</th>
                             <th className="text-right pb-2">Value</th>
@@ -317,8 +351,18 @@ export function InvestmentsView({ onOpenConnections }: { onOpenConnections: () =
                           {pos.map((p) => {
                             const active = p.id === selectedId
                             const quote = quotes.get(p.ticker || p.name)
+                            const tfReturn = timeframeReturns.get(p.ticker || p.name) ?? null
                             return (
-                              <HoldingItem key={p.id} p={p} quote={quote} active={active} onSelect={handleSelect} />
+                              <HoldingItem
+                                key={p.id}
+                                p={p}
+                                quote={quote}
+                                timeframeReturnPct={tfReturn}
+                                mode={mode}
+                                timeframe={timeframe}
+                                active={active}
+                                onSelect={handleSelect}
+                              />
                             )
                           })}
                         </tbody>

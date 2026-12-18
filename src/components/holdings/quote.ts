@@ -45,3 +45,13 @@ export function formatDailyReturn(pct: number): string {
 export function returnColor(pct: number): string {
   return pct > 0 ? 'text-[#3ddc7a]' : pct < 0 ? 'text-[#f07a6a]' : 'text-muted-foreground'
 }
+
+/** Compute the percentage return from first to last chart point. Returns null
+ * when there are fewer than two points or the first price is zero/missing. */
+export function computeReturnFromPoints(points: Array<{ t: number; price: number }>): number | null {
+  if (!points || points.length < 2) return null
+  const first = points[0].price
+  const last = points[points.length - 1].price
+  if (!Number.isFinite(first) || !Number.isFinite(last) || first === 0) return null
+  return ((last - first) / first) * 100
+}

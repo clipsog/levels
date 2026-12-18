@@ -50,6 +50,48 @@ export type HoldingWithQuote = LinkedHolding & {
   dailyReturnPct: number
   logoUrl: string
 }
+
+/** Display mode for the holdings list. */
+export type HoldingDisplayMode = 'value' | 'return'
+
+/** Supported return timeframes. */
+export type HoldingTimeframe = '1D' | '1W' | '1M' | 'YTD' | 'ALL'
+
+/** Persisted UI preferences for the holdings view. */
+export type HoldingViewPrefs = {
+  mode: HoldingDisplayMode
+  timeframe: HoldingTimeframe
+}
+
+export const DEFAULT_HOLDING_PREFS: HoldingViewPrefs = {
+  mode: 'value',
+  timeframe: '1D',
+}
+
+export function loadHoldingViewPrefs(): HoldingViewPrefs {
+  try {
+    const raw = localStorage.getItem('levelsHoldingViewPrefs')
+    if (!raw) return DEFAULT_HOLDING_PREFS
+    const parsed = JSON.parse(raw) as Partial<HoldingViewPrefs>
+    return {
+      mode: parsed.mode === 'return' ? 'return' : 'value',
+      timeframe: ['1D', '1W', '1M', 'YTD', 'ALL'].includes(parsed.timeframe ?? '')
+        ? (parsed.timeframe as HoldingTimeframe)
+        : '1D',
+    }
+  } catch {
+    return DEFAULT_HOLDING_PREFS
+  }
+}
+
+export function saveHoldingViewPrefs(prefs: HoldingViewPrefs): void {
+  try {
+    localStorage.setItem('levelsHoldingViewPrefs', JSON.stringify(prefs))
+  } catch {
+    /* localStorage unavailable — prefs reset on reload */
+  }
+}
+
 export type Linked = {
   version: 1
   syncedAt: string
