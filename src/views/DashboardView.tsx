@@ -39,7 +39,7 @@ export function DashboardView({ onOpenAccounts, onOpenInvestments, onOpenBitcoin
   const accounts = useMemo(() => (l ? l.accounts : []), [l])
   const transactions = useMemo(() => (l ? l.transactions : []), [l])
   const holdings = useMemo(() => (l ? l.holdings : []), [l])
-  const quotes = useHoldingsQuotes(holdings)
+  const { quotes, refresh: refreshQuotes, loading: quotesLoading } = useHoldingsQuotes(holdings)
 
   const cashAccounts = accounts.filter((a) => a.class === 'cash')
   const investmentAccounts = accounts.filter((a) => a.class === 'investment')
@@ -237,6 +237,8 @@ export function DashboardView({ onOpenAccounts, onOpenInvestments, onOpenBitcoin
                 rangeLabel={nwRangeLabel}
                 currency={currency}
                 onRangeChange={setNwRange}
+                onRefresh={refreshQuotes}
+                refreshing={quotesLoading}
               />
               {nwLoading && chartPoints.length === 0 && (
                 <div className="mt-4 px-5 text-xs text-muted-foreground text-center">

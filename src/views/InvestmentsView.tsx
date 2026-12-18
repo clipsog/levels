@@ -94,7 +94,7 @@ export function InvestmentsView({ onOpenConnections }: { onOpenConnections: () =
   }, [allHoldings])
 
   // Live quotes for all held tickers, refreshed on a 30s poll interval.
-  const quotes = useHoldingsQuotes(holdings)
+  const { quotes } = useHoldingsQuotes(holdings)
 
   // Timeframe-based returns for all held tickers.
   const timeframeReturns = useHoldingsTimeframeReturns(holdings, timeframe)

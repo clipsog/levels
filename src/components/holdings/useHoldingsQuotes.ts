@@ -51,14 +51,24 @@ async function fetchQuotes(holdings: LinkedHolding[]): Promise<Map<string, Holdi
   return map
 }
 
-export function useHoldingsQuotes(holdings: LinkedHolding[]): Map<string, HoldingQuote> {
+export function useHoldingsQuotes(holdings: LinkedHolding[]): {
+  quotes: Map<string, HoldingQuote>
+  refresh: () => void
+  loading: boolean
+} {
   const [quotes, setQuotes] = useState<Map<string, HoldingQuote>>(new Map())
+  const [loading, setLoading] = useState(false)
   const mounted = useRef(true)
 
   const refresh = useCallback(async () => {
     if (!mounted.current) return
-    const next = await fetchQuotes(holdings)
-    if (mounted.current) setQuotes(next)
+    setLoading(true)
+    try {
+      const next = await fetchQuotes(holdings)
+      if (mounted.current) setQuotes(next)
+    } finally {
+      if (mounted.current) setLoading(false)
+    }
   }, [holdings])
 
   useEffect(() => {
@@ -71,5 +81,5 @@ export function useHoldingsQuotes(holdings: LinkedHolding[]): Map<string, Holdin
     }
   }, [refresh])
 
-  return quotes
+  return { quotes, refresh, loading }
 }

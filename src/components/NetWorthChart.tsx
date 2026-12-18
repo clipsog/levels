@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createChart, BaselineSeries, LineStyle } from 'lightweight-charts'
-import { Clock } from 'lucide-react'
+import { Activity, Clock, RefreshCw } from 'lucide-react'
 import { Button } from '@/components/obsidian/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/obsidian/card'
 import { MaskedValue } from '@/components/MaskedValue'
@@ -35,9 +35,11 @@ type NetWorthChartProps = {
   rangeLabel: string
   currency: string
   onRangeChange?: (range: string) => void
+  onRefresh?: () => void
+  refreshing?: boolean
 }
 
-export function NetWorthChart({ points, range, rangeLabel, currency, onRangeChange }: NetWorthChartProps) {
+export function NetWorthChart({ points, range, rangeLabel, currency, onRangeChange, onRefresh, refreshing }: NetWorthChartProps) {
   const containerRef = useRef<HTMLDivElement>(null)
   const chartRef = useRef<any>(null)
   const seriesRef = useRef<any>(null)
@@ -186,9 +188,28 @@ export function NetWorthChart({ points, range, rangeLabel, currency, onRangeChan
     <Card className="ob-card-surface overflow-hidden">
       <CardHeader className="px-5 pt-4 pb-2">
         <div className="flex flex-col gap-1">
-          <div className="flex items-baseline gap-1.5">
-            <span className="text-3xl font-semibold tracking-[-0.02em] text-foreground tabular-nums"><MaskedValue value={active.netWorth} /></span>
-            <span className="text-xs text-muted-foreground">{currency}</span>
+          <div className="flex items-baseline justify-between gap-1.5">
+            <div className="flex items-baseline gap-1.5">
+              <span className="text-3xl font-semibold tracking-[-0.02em] text-foreground tabular-nums"><MaskedValue value={active.netWorth} /></span>
+              <span className="text-xs text-muted-foreground">{currency}</span>
+            </div>
+            {onRefresh && (
+              // Manual refresh: fetches latest market prices so the chart's
+              // latest point (and the net-worth header value) update instantly
+              // without waiting for the automatic 30s price poll.
+              <Button
+                type="button"
+                size="icon-sm"
+                variant="ghost"
+                disabled={refreshing}
+                onClick={() => void onRefresh()}
+                aria-label="Refresh now – fetch latest prices"
+                title="Refresh now – fetch latest prices"
+                className="rounded-lg text-muted-foreground hover:text-foreground disabled:opacity-50 disabled:pointer-events-none"
+              >
+                {refreshing ? <Activity className="size-4 animate-spin" /> : <RefreshCw className="size-4" />}
+              </Button>
+            )}
           </div>
           <div className={`text-sm font-medium ${tone}`}>
             {fmtDelta(active.dollars)} ({fmtPct(active.pct)} {rangeLabel})
