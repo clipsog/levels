@@ -2,7 +2,8 @@ import { useMemo, useRef, useState } from 'react'
 import { Landmark } from 'lucide-react'
 import { Button } from '@/components/obsidian/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/obsidian/card'
-import { money } from '@/format'
+import { MaskedValue } from '@/components/MaskedValue'
+import { privacyMode, maskedMoney } from '@/store'
 
 const PALETTE = ['#3ddc7a', '#4c9bff', '#a78bfa', '#f59e0b', '#2dd4bf', '#f472b6', '#94a3b8', '#60a5fa']
 
@@ -184,8 +185,12 @@ export function AccountDonutChart({ accountSlices, categorySlices, total, onSele
                 className="tabular-nums text-2xl font-semibold leading-none text-foreground"
               >
                 {hovered
-                  ? money(sorted.find((s) => s.id === hovered)?.value ?? 0)
-                  : money(total)}
+                  ? privacyMode()
+                    ? '••••'
+                    : maskedMoney(sorted.find((s) => s.id === hovered)?.value ?? 0)
+                  : privacyMode()
+                    ? '••••'
+                    : maskedMoney(total)}
               </text>
               {hovered && (
                 <text
@@ -225,7 +230,7 @@ export function AccountDonutChart({ accountSlices, categorySlices, total, onSele
                   </div>
                   <div className="text-right hidden sm:block">
                     <div className={`num text-sm font-semibold ${isHovered ? 'text-foreground' : 'text-white/80'} tabular-nums`}>
-                      {money(Math.max(0, slice.value))}
+                      <MaskedValue value={Math.max(0, slice.value)} />
                     </div>
                     <div className={`text-[0.72rem] ${isHovered ? 'text-foreground' : 'text-white/60'}`}>{fmtPct(pct)}</div>
                   </div>

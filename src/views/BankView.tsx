@@ -11,8 +11,9 @@ import { Input } from '@/components/obsidian/input'
 import { NumberAnimation } from '@/components/obsidian/number-animation'
 import { linkedCards, linkedLoans } from '@/calc'
 import { dateText, money } from '@/format'
+import { MaskedValue } from '@/components/MaskedValue'
 import { ago, categoryOf, instShort, linked, linkedOf, type LinkedAccount } from '@/linked'
-import { s } from '@/store'
+import { s, privacyMode } from '@/store'
 
 type FlowFilter = 'all' | 'in' | 'out'
 
@@ -40,7 +41,7 @@ function BalanceReveal({ value, delay = 100 }: { value: number; delay?: number }
     return () => window.clearTimeout(id)
   }, [delay])
 
-  const shown = ready ? formatted : zeroedCurrency(formatted)
+  const shown = ready ? (privacyMode() ? '••••' : formatted) : zeroedCurrency(formatted)
 
   return (
     <NumberAnimation
@@ -222,7 +223,7 @@ export function BankView({ onConnect, onOpenBitcoin }: { onConnect: () => void; 
                       <span>{instShort(a.institution)}</span>
                       <span>
                         {a.available != null && Math.abs(a.available - a.balance) > 0.005
-                          ? `${money(a.available)} available`
+                          ? <><MaskedValue value={a.available} /> available</>
                           : `Synced ${ago(l!.institutions.find((i) => (i.institutionId || i.id) === a.institutionId)?.updatedAt ?? l!.syncedAt)}`}
                       </span>
                     </div>
@@ -254,10 +255,10 @@ export function BankView({ onConnect, onOpenBitcoin }: { onConnect: () => void; 
                 <div className="text-right shrink-0">
                   <div className={`num text-sm font-semibold ${a.class === 'liability' && a.balance > 0 ? 'text-[#f07a6a]' : 'text-foreground'}`}>
                     {a.class === 'liability' ? '−' : ''}
-                    {money(a.balance)}
+                    <MaskedValue value={a.balance} />
                   </div>
                   {a.available != null && a.available !== a.balance && (
-                    <div className="text-xs text-muted-foreground">{money(a.available)} available</div>
+                    <div className="text-xs text-muted-foreground"><MaskedValue value={a.available} /> available</div>
                   )}
                 </div>
               </div>
@@ -394,7 +395,7 @@ export function BankView({ onConnect, onOpenBitcoin }: { onConnect: () => void; 
                           }`}
                         >
                           {isIn ? '+' : ''}
-                          {money(Math.abs(t.amount))}
+                          <MaskedValue value={Math.abs(t.amount)} />
                         </span>
                       </li>
                     )

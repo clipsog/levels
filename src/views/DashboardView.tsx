@@ -10,9 +10,9 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/obsidian/empty'
 import { Spinner } from '@/components/obsidian/spinner'
 import { AccountDonutChart } from '@/components/AccountDonutChart'
+import { MaskedValue } from '@/components/MaskedValue'
 import { NetWorthChart } from '@/components/NetWorthChart'
 import { ago, instShort, linked } from '@/linked'
-import { money } from '@/format'
 import { s } from '@/store'
 
 type DashboardViewProps = {
@@ -131,7 +131,7 @@ export function DashboardView({ onOpenAccounts, onOpenInvestments, onOpenBitcoin
 
   const card = (
     label: string,
-    value: string,
+    value: ReactNode,
     subtitle: string,
     icon: ReactNode,
     onClick: () => void
@@ -237,21 +237,21 @@ export function DashboardView({ onOpenAccounts, onOpenInvestments, onOpenBitcoin
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
             {card(
               'Cash',
-              money(cashTotal),
+              <MaskedValue value={cashTotal} />,
               `${cashAccounts.length} account${cashAccounts.length === 1 ? '' : 's'}`,
               <Landmark className="size-4" />,
               onOpenAccounts
             )}
             {card(
               'Investments',
-              money(investmentTotal),
+              <MaskedValue value={investmentTotal} />,
               `${investmentAccounts.length} account${investmentAccounts.length === 1 ? '' : 's'} · ${holdingCount} holding${holdingCount === 1 ? '' : 's'}`,
               <Plus className="size-4" />,
               onOpenInvestments
             )}
             {card(
               'Credit & Debt',
-              money(debtTotal),
+              <MaskedValue value={debtTotal} />,
               `${liabilityAccounts.length} account${liabilityAccounts.length === 1 ? '' : 's'}`,
               <Plus className="size-4" />,
               onOpenAccounts
@@ -317,7 +317,7 @@ export function DashboardView({ onOpenAccounts, onOpenInvestments, onOpenBitcoin
                       <span className={`num shrink-0 text-right font-semibold text-[0.85rem] ${
                         isIn ? 'text-[#3ddc7a]' : 'text-white/92'
                       }`}>
-                        {isIn ? '+' : ''}{money(Math.abs(t.amount))}
+                        {isIn ? '+' : ''}<MaskedValue value={Math.abs(t.amount)} />
                       </span>
                     </li>
                   )

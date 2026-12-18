@@ -4,8 +4,8 @@ import { syncControls } from '../sync'
 import { lineCounts, replacedBy } from '../pending'
 import { renderPending } from './pending'
 import { bankAverage, manualAccountDup, renderBankTransactions, renderLinkedAccounts, renderLinkedLiabilities, renderRecurring } from './linked-ui'
-import { dateText, esc, money, monthText, parseAmount, signed, str, today, uid } from '../format'
-import { commit, rerender, s } from '../store'
+import { dateText, esc, monthText, parseAmount, signed, str, today, uid } from '../format'
+import { commit, rerender, maskedMoney, s } from '../store'
 import type { AccountKind, FlowLine } from '../state'
 import { empty, field, kpi, meter, pageHead, tone, type Handlers } from '../ui'
 
@@ -20,7 +20,7 @@ const KINDS: Array<[AccountKind, string]> = [
 export function renderAccounts(): string {
   const st = s()
   return `
-    ${pageHead('Accounts', 'Bank balances. Investments go under Investing.', `<div class="head-total"><span>Cash total</span><b>${money(cash(st))}</b><span class="muted">${linkedOf('cash').length} linked + ${countedManualAccounts(st).length} manual</span>${syncControls('head')}</div>`)}
+    ${pageHead('Accounts', 'Bank balances. Investments go under Investing.', `<div class="head-total"><span>Cash total</span><b>${maskedMoney(cash(st))}</b><span class="muted">${linkedOf('cash').length} linked + ${countedManualAccounts(st).length} manual</span>${syncControls('head')}</div>`)}
     ${renderLinkedAccounts()}
     <section class="card">
       <header class="card-head"><div><h2>Manual accounts</h2><p class="muted">${linked() ? 'Entered by you. If one is the same account as a linked one, Levels uses the bank balance instead.' : 'Entered by you.'}</p></div></header>
@@ -74,7 +74,7 @@ export function renderCashflow(): string {
   const section = (type: 'income' | 'cost', title: string) => {
     const lines = st.cashflow.filter((l) => l.type === type && l.counted)
     return `<article class="card">
-      <header class="card-head"><h2>${title}</h2><b>${money(sum(lines.filter((l) => lineCounts(st, l)).map((l) => l.amount)))}<span class="muted"> /mo</span></b></header>
+      <header class="card-head"><h2>${title}</h2><b>${maskedMoney(sum(lines.filter((l) => lineCounts(st, l)).map((l) => l.amount)))}<span class="muted"> /mo</span></b></header>
       ${lines.length ? `<ul class="rows">${lines.map(flowRow).join('')}</ul>` : empty(`No ${type === 'income' ? 'income' : 'costs'} yet.`)}
     </article>`
   }
@@ -83,15 +83,15 @@ export function renderCashflow(): string {
   return `
     ${pageHead('Cash flow', 'What comes in and goes out each month')}
     <section class="kpis three">
-      ${kpi('Income', money(inc), 'per month', 'pos')}
-      ${kpi('Costs', money(out), 'per month')}
+      ${kpi('Income', maskedMoney(inc), 'per month', 'pos')}
+      ${kpi('Costs', maskedMoney(out), 'per month')}
       ${kpi('Left over', signed(inc - out), 'per month', tone(inc - out))}
     </section>
     <section class="grid-2">${section('income', 'Income')}${section('cost', 'Costs')}</section>
     ${renderPending('full')}
     ${
       off.length
-        ? `<article class="card muted-card"><header class="card-head"><h2>Not counted</h2><span class="muted">${money(sum(off.map((l) => l.amount)))} /mo · left out of every total</span></header>
+        ? `<article class="card muted-card"><header class="card-head"><h2>Not counted</h2><span class="muted">${maskedMoney(sum(off.map((l) => l.amount)))} /mo · left out of every total</span></header>
             <ul class="rows">${off.map(flowRow).join('')}</ul></article>`
         : ''
     }
@@ -129,9 +129,9 @@ export function renderBudget(): string {
       `<div class="month-nav"><button type="button" class="btn ghost small" data-act="budget-month" data-n="-1" aria-label="Previous month">‹</button><b>${monthText(budgetView)}</b><button type="button" class="btn ghost small" data-act="budget-month" data-n="1" aria-label="Next month" ${isNow ? 'disabled' : ''}>›</button></div>`,
     )}
     <section class="kpis three">
-      ${kpi('Planned', money(b.planned), `${b.rows.length} categor${b.rows.length === 1 ? 'y' : 'ies'}`)}
-      ${kpi('Spent', money(b.spent), linked() ? `${money(b.bankSpent)} from bank · ${money(round2(b.spent - b.bankSpent))} logged` : `${b.spends.length} entr${b.spends.length === 1 ? 'y' : 'ies'}`)}
-      ${kpi('Remaining', signed(b.planned - b.spent), b.other ? `${money(b.other)} not in a category` : 'this month', tone(b.planned - b.spent))}
+      ${kpi('Planned', maskedMoney(b.planned), `${b.rows.length} categor${b.rows.length === 1 ? 'y' : 'ies'}`)}
+      ${kpi('Spent', maskedMoney(b.spent), linked() ? `${maskedMoney(b.bankSpent)} from bank · ${maskedMoney(round2(b.spent - b.bankSpent))} logged` : `${b.spends.length} entr${b.spends.length === 1 ? 'y' : 'ies'}`)}
+      ${kpi('Remaining', signed(b.planned - b.spent), b.other ? `${maskedMoney(b.other)} not in a category` : 'this month', tone(b.planned - b.spent))}
     </section>
     <section class="card">
       <header class="card-head"><h2>Categories</h2></header>
@@ -141,7 +141,7 @@ export function renderBudget(): string {
               .map((r) => {
                 const over = r.spent > r.monthly
                 return `<li class="row budget-row">
-                  <div class="row-main"><b>${esc(r.name)}</b><span class="${over ? 'neg' : 'muted'}">${money(r.spent)} of ${money(r.monthly)}${over ? ` · ${money(r.spent - r.monthly)} over` : ''}</span></div>
+                  <div class="row-main"><b>${esc(r.name)}</b><span class="${over ? 'neg' : 'muted'}">${maskedMoney(r.spent)} of ${maskedMoney(r.monthly)}${over ? ` · ${maskedMoney(r.spent - r.monthly)} over` : ''}</span></div>
                   ${meter(r.spent, r.monthly, over ? 'neg' : '')}
                   <button type="button" class="btn ghost small" data-act="budget-cat-remove" data-id="${r.id}">Remove</button>
                 </li>`
@@ -153,7 +153,7 @@ export function renderBudget(): string {
         b.unbudgeted.length
           ? `<h3>Not in a budget category</h3><ul class="rows">${b.unbudgeted
               .map(
-                (u) => `<li class="row"><div class="row-main"><b>${esc(u.name)}</b><span class="muted">${money(u.spent)} this month${linked() ? ` · about ${money(bankAverage(u.name))}/mo from bank (3-month average)` : ''}</span></div>
+                (u) => `<li class="row"><div class="row-main"><b>${esc(u.name)}</b><span class="muted">${maskedMoney(u.spent)} this month${linked() ? ` · about ${maskedMoney(bankAverage(u.name))}/mo from bank (3-month average)` : ''}</span></div>
                   ${u.name && u.name !== 'No category' ? `<button type="button" class="btn small" data-act="bank-cat-add" data-name="${esc(u.name)}">Add as category</button>` : ''}</li>`,
               )
               .join('')}</ul>`
@@ -166,7 +166,7 @@ export function renderBudget(): string {
       </form>
     </section>
     <section class="card">
-      <header class="card-head"><div><h2>Logged by you · ${monthText(budgetView)}</h2>${linked() ? '<p class="muted">Manual entries. One that matches a bank transaction (same amount within 3 days) is not counted again.</p>' : ''}</div><b>${money(round2(b.spent - b.bankSpent))}</b></header>
+      <header class="card-head"><div><h2>Logged by you · ${monthText(budgetView)}</h2>${linked() ? '<p class="muted">Manual entries. One that matches a bank transaction (same amount within 3 days) is not counted again.</p>' : ''}</div><b>${maskedMoney(round2(b.spent - b.bankSpent))}</b></header>
       ${
         b.spends.length
           ? `<ul class="rows">${[...b.spends]
@@ -174,7 +174,7 @@ export function renderBudget(): string {
               .map(
                 (x) => `<li class="row ${b.dups.has(x.id) ? 'is-off' : ''}">
                   <div class="row-main"><b>${esc(x.label)}</b><span class="muted">${dateText(x.date)} · ${x.category ? esc(x.category) : 'No category'}${b.dups.has(x.id) ? ' · matches a bank transaction, not counted' : ''}</span></div>
-                  <b class="num">${money(x.amount)}</b>
+                  <b class="num">${maskedMoney(x.amount)}</b>
                   <button type="button" class="btn ghost small" data-act="spend-remove" data-id="${x.id}">Remove</button>
                 </li>`,
               )
@@ -200,7 +200,7 @@ export function renderDebt(): string {
   const st = s()
   const cards = st.credit.cards.filter((c) => c.charges.some((x) => !x.paid))
   return `
-    ${pageHead('Debt', 'What you owe', `<div class="head-total"><span>Total owed</span><b>${money(liabilities(st))}</b>${linked() ? '<span class="muted">incl. linked cards</span>' : ''}</div>`)}
+    ${pageHead('Debt', 'What you owe', `<div class="head-total"><span>Total owed</span><b>${maskedMoney(liabilities(st))}</b>${linked() ? '<span class="muted">incl. linked cards</span>' : ''}</div>`)}
     <section class="card">
       ${
         st.debts.length

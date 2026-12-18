@@ -1,8 +1,8 @@
 import { countedInvestAccounts } from '../calc'
-import { dateText, esc, money, parseAmount, round, str, today, uid } from '../format'
+import { dateText, esc, parseAmount, round, str, today, uid } from '../format'
 import { autoMatchInvestment, instShort, investDuplicateOf, linked, linkedOf } from '../linked'
 import type { InvestAccount } from '../state'
-import { commit, s } from '../store'
+import { commit, maskedMoney, s } from '../store'
 import { field, type Handlers } from '../ui'
 
 const SUBTYPES: Array<[string, string]> = [
@@ -23,7 +23,7 @@ function accountRow(a: InvestAccount): string {
     linked() && (dup || cands.length)
       ? `<div class="dup ${dup ? 'is-dup' : ''}"><p>${
           dup
-            ? `Your linked <b>${esc(dup.name)}${dup.mask ? ` ••${esc(dup.mask)}` : ''}</b> (${money(dup.balance)}) is this account, so Levels uses the linked balance and leaves this manual entry out of totals.`
+            ? `Your linked <b>${esc(dup.name)}${dup.mask ? ` ••${esc(dup.mask)}` : ''}</b> (${maskedMoney(dup.balance)}) is this account, so Levels uses the linked balance and leaves this manual entry out of totals.`
             : `Counted on its own. If ${esc(a.institution || 'this account')} gets linked, Levels will switch to the linked balance automatically.`
         }</p><select data-change="dup-of" data-id="${a.id}" aria-label="Linked account for ${esc(a.name)}">
           <option value="none" ${pref === 'none' ? 'selected' : ''}>Not linked yet (count this manual balance)</option>
@@ -46,7 +46,7 @@ export function renderInvestAccounts(): string {
   const accts = s().investing.accounts
   const total = round(countedInvestAccounts(s()).reduce((x, a) => x + a.balance, 0))
   return `<section class="card">
-    <header class="card-head"><div><h2>Investment accounts</h2><p class="muted">Whole-account balances you enter yourself. They count in Investments and net worth.</p></div><b>${money(total)}</b></header>
+    <header class="card-head"><div><h2>Investment accounts</h2><p class="muted">Whole-account balances you enter yourself. They count in Investments and net worth.</p></div><b>${maskedMoney(total)}</b></header>
     ${accts.length ? `<ul class="rows">${accts.map(accountRow).join('')}</ul>` : ''}
     <details class="add-invacct" ${accts.length ? '' : 'open'}><summary>Add an investment account</summary>
       <form class="form-grid compact" data-form="invacct-add">

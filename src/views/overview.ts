@@ -1,7 +1,7 @@
 import { budgetMonth, monthKey, cash, cardsOwing, costs, countedManualAccounts, debtTotal, groupOf, income, investmentsTotal, liabilities, netWorth, netWorthCore, portfolio, value } from '../calc'
 import { linked, linkedOf } from '../linked'
-import { esc, money, monthText, pctText, signed } from '../format'
-import { s } from '../store'
+import { esc, monthText, pctText, signed } from '../format'
+import { s, maskedMoney } from '../store'
 import { donut, empty, kpi, meter, pageHead, syncBadge, tone, type Handlers } from '../ui'
 import { syncControls } from '../sync'
 import { conversionText, renderPending } from './pending'
@@ -58,41 +58,41 @@ export function renderOverview(): string {
     <section class="hero card">
       <div>
         <span class="kpi-label">${pRows.length ? `Net worth incl. ${esc(pendNames.toLowerCase())}` : 'Net worth'}</span>
-        <b class="hero-value">${money(nw)}</b>
-        ${pRows.length ? `<span class="nw-without">Without ${esc(pendNames.toLowerCase())}: <b>${money(netWorthCore(st))}</b></span>` : ''}
-        <span class="kpi-sub">Cash ${money(c)} + investments ${money(inv)}${pRows.length ? ` + ${esc(pendNames.toLowerCase())} (pending) ${money(pend)}` : ''} − debts ${money(liab)}${pendingWaiting(st).length ? ' · <span class="neg">pending amount waiting for exchange rate</span>' : ''}</span>
+        <b class="hero-value">${maskedMoney(nw)}</b>
+        ${pRows.length ? `<span class="nw-without">Without ${esc(pendNames.toLowerCase())}: <b>${maskedMoney(netWorthCore(st))}</b></span>` : ''}
+        <span class="kpi-sub">Cash ${maskedMoney(c)} + investments ${maskedMoney(inv)}${pRows.length ? ` + ${esc(pendNames.toLowerCase())} (pending) ${maskedMoney(pend)}` : ''} − debts ${maskedMoney(liab)}${pendingWaiting(st).length ? ' · <span class="neg">pending amount waiting for exchange rate</span>' : ''}</span>
       </div>
       <div class="nw-bars">
         ${nwParts
           .map(
-            (x) => `<div class="nw-row ${x.detail ? 'has-detail' : ''}"><span>${x.label}</span><div class="meter ${x.cls}"><i style="width:${((x.value / nwMax) * 100).toFixed(1)}%"></i></div><b>${money(x.value, true)}</b>${x.detail ? `<small class="nw-detail">${x.detail}</small>` : ''}</div>`,
+            (x) => `<div class="nw-row ${x.detail ? 'has-detail' : ''}"><span>${x.label}</span><div class="meter ${x.cls}"><i style="width:${((x.value / nwMax) * 100).toFixed(1)}%"></i></div><b>${maskedMoney(x.value, true)}</b>${x.detail ? `<small class="nw-detail">${x.detail}</small>` : ''}</div>`,
           )
           .join('')}
       </div>
     </section>
     <section class="kpis">
-      ${kpi('Cash', money(c), linked() ? `${nLinked} linked${nManual ? ` + ${nManual} manual` : ''} account${nLinked + nManual === 1 ? '' : 's'}` : `${st.accounts.length} account${st.accounts.length === 1 ? '' : 's'}`)}
-      ${kpi('Monthly net cash flow', signed(net), `${money(inc, true)} in · ${money(out, true)} out`, tone(net))}
-      ${kpi('Investments', money(inv), [
-        ...countedInvestAccounts(st).map((a) => `${esc(a.name)} ${money(a.balance, true)} (manual)`),
-        linkedOf('investment').length ? `${linkedOf('investment').length} linked ${money(linkedOf('investment').reduce((x, a) => x + a.balance, 0), true)}` : '',
-        p.value ? `holdings ${money(p.value, true)}${p.cost ? ` <span class="${tone(p.pl)}">${signed(p.pl)} (${pctText(p.plPct)})</span>` : ''}` : '',
+      ${kpi('Cash', maskedMoney(c), linked() ? `${nLinked} linked${nManual ? ` + ${nManual} manual` : ''} account${nLinked + nManual === 1 ? '' : 's'}` : `${st.accounts.length} account${st.accounts.length === 1 ? '' : 's'}`)}
+      ${kpi('Monthly net cash flow', signed(net), `${maskedMoney(inc, true)} in · ${maskedMoney(out, true)} out`, tone(net))}
+      ${kpi('Investments', maskedMoney(inv), [
+        ...countedInvestAccounts(st).map((a) => `${esc(a.name)} ${maskedMoney(a.balance, true)} (manual)`),
+        linkedOf('investment').length ? `${linkedOf('investment').length} linked ${maskedMoney(linkedOf('investment').reduce((x, a) => x + a.balance, 0), true)}` : '',
+        p.value ? `holdings ${maskedMoney(p.value, true)}${p.cost ? ` <span class="${tone(p.pl)}">${signed(p.pl)} (${pctText(p.plPct)})</span>` : ''}` : '',
       ].filter(Boolean).join(' · ') || 'No investments yet')}
-      ${kpi('Debt', money(liab), `${money(debtTotal(st), true)} debts${cardsOwing(st) ? ` + ${money(cardsOwing(st))} on cards` : ''}`, liab ? 'neg-soft' : '')}
+      ${kpi('Debt', maskedMoney(liab), `${maskedMoney(debtTotal(st), true)} debts${cardsOwing(st) ? ` + ${maskedMoney(cardsOwing(st))} on cards` : ''}`, liab ? 'neg-soft' : '')}
     </section>
     ${renderPending('quick')}
     <section class="grid-2">
       <article class="card">
         <header class="card-head"><h2>Monthly cash flow</h2><button type="button" class="btn link" data-go="cashflow">Edit</button></header>
         <div class="flow-bars">
-          <div class="nw-row"><span>Income</span>${meter(inc, maxFlow, 'pos')}<b>${money(inc, true)}</b></div>
-          <div class="nw-row"><span>Costs</span>${meter(out, maxFlow, 'neg')}<b>${money(out, true)}</b></div>
+          <div class="nw-row"><span>Income</span>${meter(inc, maxFlow, 'pos')}<b>${maskedMoney(inc, true)}</b></div>
+          <div class="nw-row"><span>Costs</span>${meter(out, maxFlow, 'neg')}<b>${maskedMoney(out, true)}</b></div>
           <div class="nw-row total"><span>Left over</span><span></span><b class="${tone(net)}">${signed(net)}</b></div>
         </div>
         <h3>Costs by category</h3>
         ${
           costRows.length
-            ? `<div class="flow-bars">${costRows.map(([name, v]) => `<div class="nw-row"><span>${esc(name)}</span>${meter(v, costRows[0][1])}<b>${money(v, true)}</b></div>`).join('')}</div>`
+            ? `<div class="flow-bars">${costRows.map(([name, v]) => `<div class="nw-row"><span>${esc(name)}</span>${meter(v, costRows[0][1])}<b>${maskedMoney(v, true)}</b></div>`).join('')}</div>`
             : empty('No monthly costs yet.')
         }
       </article>
@@ -100,19 +100,19 @@ export function renderOverview(): string {
         <header class="card-head"><h2>Budget · ${monthText(monthKey())}</h2><button type="button" class="btn link" data-go="budget">Open</button></header>
         ${
           b.rows.length
-            ? `<p class="big-line">${money(b.spent)} <span class="muted">of ${money(b.planned)} spent${linked() ? ` · ${money(b.bankSpent, true)} from bank` : ''}</span></p>${meter(b.spent, b.planned, b.spent > b.planned ? 'neg' : '')}
+            ? `<p class="big-line">${maskedMoney(b.spent)} <span class="muted">of ${maskedMoney(b.planned)} spent${linked() ? ` · ${maskedMoney(b.bankSpent, true)} from bank` : ''}</span></p>${meter(b.spent, b.planned, b.spent > b.planned ? 'neg' : '')}
                <div class="flow-bars">${b.rows
                  .slice(0, 5)
-                 .map((r) => `<div class="nw-row"><span>${esc(r.name)}</span>${meter(r.spent, r.monthly, r.spent > r.monthly ? 'neg' : '')}<b>${money(r.spent, true)} / ${money(r.monthly, true)}</b></div>`)
+                 .map((r) => `<div class="nw-row"><span>${esc(r.name)}</span>${meter(r.spent, r.monthly, r.spent > r.monthly ? 'neg' : '')}<b>${maskedMoney(r.spent, true)} / ${maskedMoney(r.monthly, true)}</b></div>`)
                  .join('')}</div>`
-            : `<p class="big-line">${money(b.spent)} <span class="muted">spent this month</span></p>${empty('No budget categories yet. Add a few in Budget to see spent vs planned.')}`
+            : `<p class="big-line">${maskedMoney(b.spent)} <span class="muted">spent this month</span></p>${empty('No budget categories yet. Add a few in Budget to see spent vs planned.')}`
         }
         <h3>Investments</h3>
         ${
           st.investing.holdings.length
             ? donut(
                 [...groups.entries()].map(([label, v]) => ({ label, value: v })),
-                money(p.value, true),
+                maskedMoney(p.value, true),
                 'portfolio',
               )
             : `${
@@ -123,9 +123,9 @@ export function renderOverview(): string {
                         <form class="inline" data-form="invacct-balance" data-id="${a.id}"><span class="ccy">CAD</span><input name="balance" inputmode="decimal" value="${a.balance.toFixed(2)}" aria-label="Balance for ${esc(a.name)}" /><button class="btn primary small" type="submit">Update</button></form></li>`,
                       )
                       .join('')}${linkedOf('investment')
-                      .map((x) => `<li class="row"><div class="row-main"><b>${esc(x.name)}</b><span class="muted">linked · read-only</span></div><b class="num">${money(x.balance)}</b></li>`)
+                      .map((x) => `<li class="row"><div class="row-main"><b>${esc(x.name)}</b><span class="muted">linked · read-only</span></div><b class="num">${maskedMoney(x.balance)}</b></li>`)
                       .join('')}</ul>`
-                  : empty(inv > 0 ? `No manual holdings yet. Linked: ${linkedOf('investment').map((x) => `${esc(x.name)} ${money(x.balance)}`).join(', ')}.` : 'No holdings yet.')
+                  : empty(inv > 0 ? `No manual holdings yet. Linked: ${linkedOf('investment').map((x) => `${esc(x.name)} ${maskedMoney(x.balance)}`).join(', ')}.` : 'No holdings yet.')
               }<button type="button" class="btn" data-go="investing">Open Investing</button>`
         }
       </article>

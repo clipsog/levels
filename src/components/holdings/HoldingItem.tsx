@@ -1,5 +1,5 @@
 import type { LinkedHolding, HoldingDisplayMode, HoldingTimeframe } from '@/linked'
-import { money } from '@/format'
+import { MaskedValue } from '@/components/MaskedValue'
 import { returnColor, type HoldingQuote } from './quote'
 
 type HoldingItemProps = {
@@ -63,13 +63,12 @@ export function HoldingItem({
           ? `${timeframeReturnPct != null && timeframeReturnPct >= 0 ? '+' : ''}${
               timeframeReturnPct != null ? timeframeReturnPct.toFixed(2) : '—'
             }%`
-          : money(currentValue)}
+          : <MaskedValue value={currentValue} />}
       </td>
       <td className="text-right pr-4 py-2 text-muted-foreground">{p.type}</td>
-      <td className="text-right pr-4 py-2 num text-muted-foreground">{p.qty?.toFixed(4) ?? '—'}</td>
-      <td className="text-right pr-4 py-2 num text-muted-foreground">{money(p.cost ?? 0)}</td>
+      <td className="text-right pr-4 py-2 num text-muted-foreground"><MaskedValue value={p.cost ?? 0} /></td>
       <td className="text-right pr-4 py-2 num">
-        <span className={`font-medium ${isIn ? 'text-[#3ddc7a]' : 'text-[#f07a6a]'}`}>{money(p.value ?? 0)}</span>
+        <span className={`font-medium ${isIn ? 'text-[#3ddc7a]' : 'text-[#f07a6a]'}`}><MaskedValue value={p.value ?? 0} /></span>
         <br />
         <span className={`text-[0.7rem] ${isIn ? 'text-[#3ddc7a]/90' : 'text-[#f07a6a]/90'}`}>
           {isIn ? '+' : ''}{gainPct.toFixed(1)}%

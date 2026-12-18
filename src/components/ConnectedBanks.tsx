@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from 'react'
 import { Plus, RefreshCw, Unplug, Key, User, Eye, EyeOff, Loader2, CreditCard } from 'lucide-react'
+import { MaskedValue } from '@/components/MaskedValue'
 import { connectBank, disconnectBank, syncBank, type BankInfo, fetchKeychainStatus, saveKeychainCredentials, deleteKeychainCredentials, type KeychainStatus, submitTwofaCode, fetchPlaidStatus, createPlaidLinkToken, exchangePlaidPublicToken, syncPlaid, disconnectPlaid, type PlaidStatus, type PlaidAutosync, fetchPlaidAutosync, setPlaidAutosync } from '@/banks'
 import { BankMonogram, BetaBadge, useBanks } from '@/components/BankBits'
 import { Button } from '@/components/obsidian/button'
@@ -7,7 +8,6 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/obsidian/dialog'
 import { Spinner } from '@/components/obsidian/spinner'
 import { Input } from '@/components/obsidian/input'
-import { money } from '@/format'
 import { ago, linked, loadLinked } from '@/linked'
 import { rerender } from '@/store'
 
@@ -433,7 +433,7 @@ export function ConnectedBanks({ onConnect }: { onConnect: () => void }) {
                         </span>
                         <span className={`num font-medium ${a.class === 'liability' && a.balance > 0 ? 'text-[#f07a6a]' : 'text-foreground'}`}>
                           {a.class === 'liability' ? '−' : ''}
-                          {money(a.balance)}
+                          <MaskedValue value={a.balance} />
                         </span>
                       </li>
                     ))}
@@ -448,7 +448,7 @@ export function ConnectedBanks({ onConnect }: { onConnect: () => void }) {
                           <div className="flex items-center justify-between mb-2">
                             <span className="text-xs font-medium text-foreground">{a.name} — positions</span>
                             <span className={`text-xs font-medium num ${totalValue >= (totalCost || 0) ? 'text-[#3ddc7a]' : 'text-[#f07a6a]'}`}>
-                              {money(totalValue)} {totalCost ? `(${((totalValue - totalCost) / totalCost) * 100 >= 0 ? '+' : ''}${((totalValue - totalCost) / totalCost) * 100}%)` : ''}
+                              <MaskedValue value={totalValue} /> {totalCost ? `(${((totalValue - totalCost) / totalCost) * 100 >= 0 ? '+' : ''}${((totalValue - totalCost) / totalCost) * 100}%)` : ''}
                             </span>
                           </div>
                           <ul className="grid gap-1 mb-3">
@@ -460,9 +460,9 @@ export function ConnectedBanks({ onConnect }: { onConnect: () => void }) {
                                     <span className="text-xs text-muted-foreground truncate">{p.name}</span>
                                   </div>
                                   <div className="flex items-center gap-2">
-                                    <span className="text-xs text-muted-foreground num">{p.qty?.toFixed(4) ?? '—'} @ {money(p.price ?? 0)}</span>
+                                    <span className="text-xs text-muted-foreground num">{p.qty?.toFixed(4) ?? '—'} @ <MaskedValue value={p.price ?? 0} /></span>
                                     <span className={`text-xs font-medium num ${p.value && p.cost && p.value >= p.cost ? 'text-[#3ddc7a]' : 'text-[#f07a6a]'}`}>
-                                      {money(p.value ?? 0)}
+                                      <MaskedValue value={p.value ?? 0} />
                                     </span>
                                   </div>
                                 </li>
@@ -480,7 +480,7 @@ export function ConnectedBanks({ onConnect }: { onConnect: () => void }) {
                                     <span className="text-xs text-white/75 truncate">{t.date}</span>
                                     <span className="text-xs text-white/80 truncate">{t.merchant || t.name}</span>
                                     <span className={`text-xs font-medium num ${t.amount < 0 ? 'text-[#f07a6a]' : 'text-[#3ddc7a]'}`}>
-                                      {t.amount < 0 ? '−' : '+'}{money(Math.abs(t.amount))}
+                                      {t.amount < 0 ? '−' : '+'}<MaskedValue value={Math.abs(t.amount)} />
                                     </span>
                                   </li>
                                 ))}

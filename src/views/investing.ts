@@ -1,6 +1,6 @@
 import { investmentsTotal, linkedInvestments, manualInvestTotal, groupOf, heldTickers, portfolio, symbols, value, WATCH, WAVE_LABEL, watchFor, type WatchName } from '../calc'
-import { dateText, esc, money, parseAmount, pctText, signed, str, today, uid } from '../format'
-import { commit, rerender, s } from '../store'
+import { dateText, esc, parseAmount, pctText, signed, str, today, uid } from '../format'
+import { commit, rerender, maskedMoney, s } from '../store'
 import type { WatchStatus } from '../state'
 import { donut, empty, field, kpi, pageHead, tone, type Handlers } from '../ui'
 import { linkedOf } from '../linked'
@@ -39,7 +39,7 @@ export function renderInvesting(): string {
     ['earnings', 'Earnings log'],
   ]
   return `
-    ${pageHead('Investing', 'Holdings, watchlist and earnings calls', `<div class="head-total"><span>Portfolio</span><b>${money(investmentsTotal(s()))}</b>${p.cost ? `<span class="${tone(p.pl)}">${signed(p.pl)} (${pctText(p.plPct)})</span>` : ''}${linkedOf('investment').length || manualInvestTotal(s()) ? `<span class="muted">${[manualInvestTotal(s()) ? `${money(manualInvestTotal(s()))} manual accounts` : '', linkedInvestments() ? `${money(linkedInvestments())} linked` : '', p.value ? `${money(p.value)} holdings` : ''].filter(Boolean).join(' + ')}</span>` : ''}</div>`)}
+    ${pageHead('Investing', 'Holdings, watchlist and earnings calls', `<div class="head-total"><span>Portfolio</span><b>${maskedMoney(investmentsTotal(s()))}</b>${p.cost ? `<span class="${tone(p.pl)}">${signed(p.pl)} (${pctText(p.plPct)})</span>` : ''}${linkedOf('investment').length || manualInvestTotal(s()) ? `<span class="muted">${[manualInvestTotal(s()) ? `${maskedMoney(manualInvestTotal(s()))} manual accounts` : '', linkedInvestments() ? `${maskedMoney(linkedInvestments())} linked` : '', p.value ? `${maskedMoney(p.value)} holdings` : ''].filter(Boolean).join(' + ')}</span>` : ''}</div>`)}
     <nav class="segmented" aria-label="Investing sections">${tabs
       .map(([id, label]) => `<button type="button" class="${ui.tab === id ? 'on' : ''}" data-act="inv-tab" data-tab="${id}">${label}</button>`)
       .join('')}</nav>
@@ -67,8 +67,8 @@ function renderHoldings(): string {
     ${renderInvestAccounts()}
     ${renderLinkedInvestments()}
     <section class="kpis three">
-      ${kpi('Market value', money(p.value), `${hs.length} holding${hs.length === 1 ? '' : 's'}`)}
-      ${kpi('Cost', money(p.cost), 'what you paid')}
+      ${kpi('Market value', maskedMoney(p.value), `${hs.length} holding${hs.length === 1 ? '' : 's'}`)}
+      ${kpi('Cost', maskedMoney(p.cost), 'what you paid')}
       ${kpi('Profit / loss', signed(p.pl), p.cost ? pctText(p.plPct) : '—', tone(p.pl))}
     </section>
     <section class="card">
@@ -86,9 +86,9 @@ function renderHoldings(): string {
                     <td><b>${esc(h.ticker)}</b><span class="muted sub">${esc(h.name || w?.company || '')}${w ? ` · <span class="pill">${esc(WAVE_LABEL[w.wave] ?? w.wave)}</span>` : h.sector ? ` · ${esc(h.sector)}` : ''}</span></td>
                     <td>${esc(h.account) || '—'}</td>
                     <td class="r num">${h.qty}</td>
-                    <td class="r num">${money(h.cost)}</td>
+                    <td class="r num">${maskedMoney(h.cost)}</td>
                     <td class="r"><input class="amount" data-change="holding-price" data-id="${h.id}" inputmode="decimal" value="${h.price.toFixed(2)}" aria-label="Price of ${esc(h.ticker)}" /></td>
-                    <td class="r num">${money(v)}</td>
+                    <td class="r num">${maskedMoney(v)}</td>
                     <td class="r num ${tone(pl)}">${signed(pl)}<span class="sub">${h.cost ? pctText((pl / h.cost) * 100) : ''}</span></td>
                     <td class="r"><button type="button" class="btn ghost small" data-act="holding-remove" data-id="${h.id}">Remove</button></td>
                   </tr>`
@@ -100,8 +100,8 @@ function renderHoldings(): string {
     ${
       hs.length
         ? `<section class="grid-2">
-            <article class="card"><header class="card-head"><h2>By wave / sector</h2></header>${donut([...groups.entries()].map(([label, v]) => ({ label, value: v })), money(p.value, true), 'total')}</article>
-            <article class="card"><header class="card-head"><h2>By account</h2></header>${donut([...accounts.entries()].map(([label, v]) => ({ label, value: v })), money(p.value, true), 'total')}</article>
+            <article class="card"><header class="card-head"><h2>By wave / sector</h2></header>${donut([...groups.entries()].map(([label, v]) => ({ label, value: v })), maskedMoney(p.value, true), 'total')}</article>
+            <article class="card"><header class="card-head"><h2>By account</h2></header>${donut([...accounts.entries()].map(([label, v]) => ({ label, value: v })), maskedMoney(p.value, true), 'total')}</article>
           </section>`
         : ''
     }

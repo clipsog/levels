@@ -1,5 +1,5 @@
 import { linkedCards, linkedLoans } from '../calc'
-import { dateText, esc, money, round, uid } from '../format'
+import { dateText, esc, round, uid } from '../format'
 import {
   ago,
   autoMatchAccount,
@@ -16,7 +16,7 @@ import {
   TRANSFER,
   type LinkedAccount,
 } from '../linked'
-import { commit, rerender, s } from '../store'
+import { commit, rerender, maskedMoney, s } from '../store'
 import type { Account, CreditCard } from '../state'
 import { empty, meter, syncBadge, type Handlers } from '../ui'
 
@@ -39,7 +39,7 @@ export function renderLinkedAccounts(): string {
           .map(
             (a) => `<li class="row">
               <div class="row-main"><b>${esc(a.name)}</b><span class="muted">${subtypeText(a)}${a.mask ? ` · ••${esc(a.mask)}` : ''} · counts in ${FEEDS[a.class] ?? a.class}</span></div>
-              <div class="amount-col"><b class="num ${a.class === 'liability' && a.balance > 0 ? 'neg' : ''}">${a.class === 'liability' ? '−' : ''}${money(a.balance)}</b>${a.available != null && a.available !== a.balance ? `<span class="muted">${money(a.available)} available</span>` : ''}</div>
+              <div class="amount-col"><b class="num ${a.class === 'liability' && a.balance > 0 ? 'neg' : ''}">${a.class === 'liability' ? '−' : ''}${maskedMoney(a.balance)}</b>${a.available != null && a.available !== a.balance ? `<span class="muted">${maskedMoney(a.available)} available</span>` : ''}</div>
             </li>`,
           )
           .join('')}</ul>
@@ -64,7 +64,7 @@ export function manualAccountDup(a: Account): string {
     ...linkedOf('cash').map((x) => `<option value="${x.id}" ${dup?.id === x.id ? 'selected' : ''}>Same as ${x.name.toLowerCase().startsWith(instShort(x.institution).toLowerCase()) ? '' : esc(instShort(x.institution)) + ' '}${esc(label(x))}${!pref && auto?.id === x.id ? ' (auto)' : ''}</option>`),
   ].join('')
   const why = dup
-    ? `Looks like your linked <b>${esc(label(dup))}</b>${Math.abs(dup.balance - a.balance) < 0.02 ? ' (same balance)' : ` (bank balance ${money(dup.balance)})`}. Levels uses the bank balance and leaves this manual entry out of totals so it isn't counted twice.`
+    ? `Looks like your linked <b>${esc(label(dup))}</b>${Math.abs(dup.balance - a.balance) < 0.02 ? ' (same balance)' : ` (bank balance ${maskedMoney(dup.balance)})`}. Levels uses the bank balance and leaves this manual entry out of totals so it isn't counted twice.`
     : 'Counted separately from your linked accounts.'
   return `<div class="dup ${dup ? 'is-dup' : ''}"><p>${why}</p><select data-change="dup-of" data-id="${a.id}" aria-label="Is ${esc(a.name)} the same as a linked account?">${options}</select></div>`
 }
@@ -81,7 +81,7 @@ export function cardDup(c: CreditCard): string {
   ].join('')
   return `<div class="dup ${dup ? 'is-dup' : ''}"><p>${
     dup
-      ? `Same card as your linked <b>${esc(label(dup))}</b>. Owing uses the bank balance (${money(dup.balance)}); manual charges below aren't added on top.`
+      ? `Same card as your linked <b>${esc(label(dup))}</b>. Owing uses the bank balance (${maskedMoney(dup.balance)}); manual charges below aren't added on top.`
       : 'Not matched to a linked card; manual charges count toward what you owe.'
   }</p><select data-change="dup-of" data-id="${c.id}" aria-label="Linked card">${options}</select></div>`
 }
@@ -97,18 +97,18 @@ export function renderLinkedCards(): string {
       const txs = l.transactions.filter((t) => t.accountId === c.id).slice(0, 6)
       return `<article class="card">
         <header class="card-head"><div><h2>${esc(c.name)}</h2><p class="muted">${esc(instShort(c.institution))} ••${esc(c.mask)} · linked, read-only · synced ${ago(l.syncedAt)}</p></div>
-          <div class="head-total"><span>Balance</span><b>${money(c.balance)}</b></div></header>
+          <div class="head-total"><span>Balance</span><b>${maskedMoney(c.balance)}</b></div></header>
         ${
           util != null
-            ? `<div class="util"><span>Utilization ${util < 1 && util > 0 ? '<1' : Math.round(util)}% of about ${money(limit ?? 0, true)} limit (estimated from ${money(c.available ?? 0)} available)</span>${meter(c.balance, limit ?? 0, util > 30 ? 'neg' : 'pos')}</div>`
+            ? `<div class="util"><span>Utilization ${util < 1 && util > 0 ? '<1' : Math.round(util)}% of about ${maskedMoney(limit ?? 0, true)} limit (estimated from ${maskedMoney(c.available ?? 0)} available)</span>${meter(c.balance, limit ?? 0, util > 30 ? 'neg' : 'pos')}</div>`
             : ''
         }
-        <p class="muted small-note">${c.nextPaymentDue ? `Payment due ${dateText(c.nextPaymentDue)}${c.minimumPayment ? ` · minimum ${money(c.minimumPayment)}` : ''}` : 'The bank did not report a due date or minimum payment.'}${c.apr ? ` · APR ${c.apr}%` : ''}</p>
+        <p class="muted small-note">${c.nextPaymentDue ? `Payment due ${dateText(c.nextPaymentDue)}${c.minimumPayment ? ` · minimum ${maskedMoney(c.minimumPayment)}` : ''}` : 'The bank did not report a due date or minimum payment.'}${c.apr ? ` · APR ${c.apr}%` : ''}</p>
         <h3>Recent card activity</h3>
         ${
           txs.length
             ? `<ul class="rows">${txs
-                .map((t) => `<li class="row"><div class="row-main"><b>${esc(t.merchant || t.name)}</b><span class="muted">${dateText(t.date)}${t.pending ? ' · pending' : ''}</span></div><b class="num ${t.amount < 0 ? '' : 'pos'}">${t.amount < 0 ? '' : '+'}${money(Math.abs(t.amount))}</b></li>`)
+                .map((t) => `<li class="row"><div class="row-main"><b>${esc(t.merchant || t.name)}</b><span class="muted">${dateText(t.date)}${t.pending ? ' · pending' : ''}</span></div><b class="num ${t.amount < 0 ? '' : 'pos'}">${t.amount < 0 ? '' : '+'}${maskedMoney(Math.abs(t.amount))}</b></li>`)
                 .join('')}</ul>`
             : empty('No recent activity.')
         }
@@ -123,7 +123,7 @@ export function renderLinkedLiabilities(): string {
   if (!l || !list.length) return ''
   return `<section class="card"><header class="card-head"><div><h2>Linked credit & loans</h2><p class="muted">Read-only · synced ${ago(l.syncedAt)}</p></div></header>
     <ul class="rows">${list
-      .map((a) => `<li class="row"><div class="row-main"><b>${esc(a.name)}</b><span class="muted">${esc(instShort(a.institution))} · ${subtypeText(a)} ••${esc(a.mask)}</span></div><b class="num neg">${money(a.balance)}</b></li>`)
+      .map((a) => `<li class="row"><div class="row-main"><b>${esc(a.name)}</b><span class="muted">${esc(instShort(a.institution))} · ${subtypeText(a)} ••${esc(a.mask)}</span></div><b class="num neg">${maskedMoney(a.balance)}</b></li>`)
       .join('')}</ul></section>`
 }
 
@@ -155,7 +155,7 @@ export function renderBankTransactions(month: string): string {
               return `<li class="row tx ${cat === TRANSFER ? 'is-off' : ''}">
                 <div class="row-main"><b>${esc(t.merchant || t.name)}</b><span class="muted">${dateText(t.date)}${t.pending ? ' · pending' : ''} · ${a ? esc(instShort(a.institution)) + ' ••' + esc(a.mask) : ''}</span></div>
                 <select data-change="tx-cat" data-id="${t.id}" aria-label="Category">${categoryOptions(cat)}</select>
-                <b class="num">${money(-t.amount)}</b>
+                <b class="num">${maskedMoney(-t.amount)}</b>
               </li>`
             })
             .join('')}</ul>`
@@ -192,8 +192,8 @@ export function renderRecurring(): string {
   const row = (r: (typeof items)[number]) => {
     const m = matchLine(r.label)
     return `<li class="row">
-      <div class="row-main"><b>${esc(r.label)}</b><span class="muted">${r.count}× in ${r.months} of the last 3 months · ${esc(r.category)}${m ? ` · matches your line “${esc(m.name)}” (${money(m.amount)})` : ''}</span></div>
-      <b class="num ${r.type === 'income' ? 'pos' : ''}">${money(r.monthly)}<span class="muted"> /mo</span></b>
+      <div class="row-main"><b>${esc(r.label)}</b><span class="muted">${r.count}× in ${r.months} of the last 3 months · ${esc(r.category)}${m ? ` · matches your line “${esc(m.name)}” (${maskedMoney(m.amount)})` : ''}</span></div>
+      <b class="num ${r.type === 'income' ? 'pos' : ''}">${maskedMoney(r.monthly)}<span class="muted"> /mo</span></b>
       ${m ? '' : `<button type="button" class="btn small" data-act="rec-add" data-key="${esc(r.key)}">Add as line</button>`}
       <button type="button" class="btn ghost small" data-act="rec-dismiss" data-key="${esc(r.key)}">Dismiss</button>
     </li>`
@@ -202,9 +202,9 @@ export function renderRecurring(): string {
   const out = items.filter((r) => r.type === 'cost')
   return `<section class="card suggest">
     <header class="card-head"><div><h2>Detected from your bank</h2><p class="muted">Repeating money in and out over the last 3 full months, averaged per month. Suggestions only. Your lines above are not changed.</p></div>${syncBadge()}</header>
-    <h3>Income · about ${money(inc.reduce((a, r) => a + r.monthly, 0))} /mo</h3>
+    <h3>Income · about ${maskedMoney(inc.reduce((a, r) => a + r.monthly, 0))} /mo</h3>
     ${inc.length ? `<ul class="rows">${inc.map(row).join('')}</ul>` : empty('Nothing repeating.')}
-    <h3>Costs · about ${money(out.reduce((a, r) => a + r.monthly, 0))} /mo</h3>
+    <h3>Costs · about ${maskedMoney(out.reduce((a, r) => a + r.monthly, 0))} /mo</h3>
     ${out.length ? `<ul class="rows">${out.map(row).join('')}</ul>` : empty('Nothing repeating.')}
     <p class="muted small-note">Transfers between your own accounts and e-Transfers are left out. Change a transaction's category in Budget to include it.</p>
   </section>`
@@ -221,8 +221,8 @@ export function renderLinkedInvestments(): string {
     <ul class="rows">${accts
       .map((a) => {
         const hs = l.holdings.filter((h) => h.accountId === a.id)
-        return `<li class="row"><div class="row-main"><b>${esc(a.name)}</b><span class="muted">${esc(instShort(a.institution))} · ${subtypeText(a)} ••${esc(a.mask)} · ${hs.length ? `${hs.length} position${hs.length === 1 ? '' : 's'}` : 'no positions reported'}</span></div><b class="num">${money(a.balance)}</b></li>
-        ${hs.map((h) => `<li class="row sub-row"><div class="row-main"><b>${esc(h.ticker || h.name)}</b><span class="muted">${h.qty} × ${h.price != null ? money(h.price) : '—'}${h.cost != null ? ` · cost ${money(h.cost)}` : ''}</span></div><b class="num">${money(h.value)}</b></li>`).join('')}`
+        return `<li class="row"><div class="row-main"><b>${esc(a.name)}</b><span class="muted">${esc(instShort(a.institution))} · ${subtypeText(a)} ••${esc(a.mask)} · ${hs.length ? `${hs.length} position${hs.length === 1 ? '' : 's'}` : 'no positions reported'}</span></div><b class="num">${maskedMoney(a.balance)}</b></li>
+        ${hs.map((h) => `<li class="row sub-row"><div class="row-main"><b>${esc(h.ticker || h.name)}</b><span class="muted">${h.qty} × ${h.price != null ? maskedMoney(h.price) : '—'}${h.cost != null ? ` · cost ${maskedMoney(h.cost)}` : ''}</span></div><b class="num">${maskedMoney(h.value)}</b></li>`).join('')}`
       })
       .join('')}</ul>
   </section>`
@@ -244,7 +244,7 @@ export function renderAllTransactions(): string {
         ? `<ul class="rows">${shown
             .map((t) => {
               const a = accts.get(t.accountId)
-              return `<li class="row"><div class="row-main"><b>${esc(t.merchant || t.name)}</b><span class="muted">${dateText(t.date)}${t.pending ? ' · pending' : ''} · ${a ? esc(instShort(a.institution)) + ' ••' + esc(a.mask) : ''} · ${esc(categoryOf(s(), t))}</span></div><b class="num ${t.amount < 0 ? '' : 'pos'}">${t.amount < 0 ? '' : '+'}${money(Math.abs(t.amount))}</b></li>`
+              return `<li class="row"><div class="row-main"><b>${esc(t.merchant || t.name)}</b><span class="muted">${dateText(t.date)}${t.pending ? ' · pending' : ''} · ${a ? esc(instShort(a.institution)) + ' ••' + esc(a.mask) : ''} · ${esc(categoryOf(s(), t))}</span></div><b class="num ${t.amount < 0 ? '' : 'pos'}">${t.amount < 0 ? '' : '+'}${maskedMoney(Math.abs(t.amount))}</b></li>`
             })
             .join('')}</ul>`
         : empty('No transactions yet.')

@@ -1,8 +1,8 @@
 import { cardOwing, cardsOwing, linkedCards } from '../calc'
 import { cardDuplicateOf } from '../linked'
 import { cardDup, renderLinkedCards } from './linked-ui'
-import { dateText, esc, money, parseAmount, str, today, uid } from '../format'
-import { commit, s } from '../store'
+import { dateText, esc, parseAmount, str, today, uid } from '../format'
+import { commit, maskedMoney, s } from '../store'
 import type { CreditCard } from '../state'
 import { empty, field, kpi, meter, pageHead, type Handlers } from '../ui'
 
@@ -29,12 +29,12 @@ function renderCard(card: CreditCard): string {
   return `<article class="card">
     <header class="card-head">
       <div><h2>${esc(card.name)}</h2><p class="muted">${dueText(card)}</p></div>
-      <div class="head-total"><span>${cardDuplicateOf(s(), card) ? 'Manual charges' : 'Owing'}</span><b>${money(owing)}</b></div>
+      <div class="head-total"><span>${cardDuplicateOf(s(), card) ? 'Manual charges' : 'Owing'}</span><b>${maskedMoney(owing)}</b></div>
     </header>
     ${cardDup(card)}
     ${
       util != null
-        ? `<div class="util"><span>Utilization ${Math.round(util)}% of ${money(card.limit ?? 0, true)}</span>${meter(owing, card.limit ?? 0, util > 30 ? 'neg' : 'pos')}</div>`
+        ? `<div class="util"><span>Utilization ${Math.round(util)}% of ${maskedMoney(card.limit ?? 0, true)}</span>${meter(owing, card.limit ?? 0, util > 30 ? 'neg' : 'pos')}</div>`
         : ''
     }
     <form class="form-grid compact" data-form="card-meta" data-id="${card.id}">
@@ -48,7 +48,7 @@ function renderCard(card: CreditCard): string {
       open.length
         ? `<ul class="rows">${open
             .map(
-              (c) => `<li class="row"><div class="row-main"><b>${esc(c.label)}</b><span class="muted">${dateText(c.date)}</span></div><b class="num">${money(c.amount)}</b>
+              (c) => `<li class="row"><div class="row-main"><b>${esc(c.label)}</b><span class="muted">${dateText(c.date)}</span></div><b class="num">${maskedMoney(c.amount)}</b>
               <button type="button" class="btn ghost small" data-act="charge-remove" data-card="${card.id}" data-id="${c.id}">Remove</button></li>`,
             )
             .join('')}</ul>`
@@ -58,13 +58,13 @@ function renderCard(card: CreditCard): string {
       ${field('Charge', '<input name="label" required placeholder="Groceries" />')}
       ${field('Amount', '<input name="amount" inputmode="decimal" required placeholder="0.00" />')}
       <button class="btn" type="submit">Add charge</button>
-      ${owing ? `<button class="btn primary" type="button" data-act="card-pay" data-id="${card.id}">Paid ${money(owing)} in full</button>` : ''}
+      ${owing ? `<button class="btn primary" type="button" data-act="card-pay" data-id="${card.id}">Paid ${maskedMoney(owing)} in full</button>` : ''}
     </form>
     ${
       card.payments.length
         ? `<h3>Payments</h3><ul class="rows">${[...card.payments]
             .reverse()
-            .map((p) => `<li class="row"><div class="row-main"><b>${money(p.amount)}</b><span class="muted">${dateText(p.date)}${p.note ? ` · ${esc(p.note)}` : ''}</span></div>
+            .map((p) => `<li class="row"><div class="row-main"><b>${maskedMoney(p.amount)}</b><span class="muted">${dateText(p.date)}${p.note ? ` · ${esc(p.note)}` : ''}</span></div>
               <button type="button" class="btn ghost small" data-act="payment-undo" data-card="${card.id}" data-id="${p.id}">Undo</button></li>`)
             .join('')}</ul>`
         : ''
@@ -91,7 +91,7 @@ export function renderCredit(): string {
           <button class="btn" type="submit">Update score</button>
         </form>
       </article>
-      ${kpi('Owing on cards', money(cardsOwing(st)), linkedCards().length ? `bank balance of ${linkedCards().length} linked card${linkedCards().length === 1 ? '' : 's'}${st.credit.cards.some((c) => !cardDuplicateOf(st, c)) ? ' + manual cards' : ''}` : `${st.credit.cards.length} card${st.credit.cards.length === 1 ? '' : 's'}`)}
+      ${kpi('Owing on cards', maskedMoney(cardsOwing(st)), linkedCards().length ? `bank balance of ${linkedCards().length} linked card${linkedCards().length === 1 ? '' : 's'}${st.credit.cards.some((c) => !cardDuplicateOf(st, c)) ? ' + manual cards' : ''}` : `${st.credit.cards.length} card${st.credit.cards.length === 1 ? '' : 's'}`)}
     </section>
     ${renderLinkedCards()}
     ${st.credit.cards.map(renderCard).join('')}

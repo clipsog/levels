@@ -1,15 +1,15 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Activity, Bitcoin, Download, Landmark, Link, Lock, Layout, TrendingUp } from 'lucide-react'
+import { Activity, Bitcoin, Download, Eye, EyeOff, Landmark, Link, Lock, Layout, TrendingUp } from 'lucide-react'
 import { AnimatePresence, MotionConfig } from 'motion/react'
 import { BrandMark } from '@/components/BrandMark'
 import { LegacyViewHost, type LegacyView } from '@/components/LegacyViewHost'
-import { Button } from '@/components/obsidian/button'
+import { MaskedValue } from '@/components/MaskedValue'
 import { netWorth } from '@/calc'
-import { money } from '@/format'
+import { Button } from '@/components/obsidian/button'
 import { ago, linked } from '@/linked'
 import { loadFx, onFxChange } from '@/pending'
 import { READ_ONLY } from '@/read-only'
-import { downloadEncryptedBackup, load, lock, onRender, s, saveStatus, vaultStatus } from '@/store'
+import { downloadEncryptedBackup, load, lock, onRender, s, saveStatus, vaultStatus, privacyMode, setPrivacyMode } from '@/store'
 import { loadSyncSettings } from '@/sync'
 import { AccountsView } from '@/views/AccountsView'
 import { BitcoinView } from '@/views/BitcoinView'
@@ -89,6 +89,7 @@ export function App() {
   }
 
   const l = linked()
+  const privacy = privacyMode()
   const saveLabel =
     saveStatus === 'saving'
       ? 'Saving…'
@@ -105,9 +106,20 @@ export function App() {
           <div key="app-shell" data-version={version} className="min-h-screen bg-[#121213] text-foreground flex flex-col md:grid md:grid-cols-[236px_minmax(0,1fr)]">
             {/* Sidebar / Mobile Sticky Top Bar */}
             <aside className="sticky top-0 z-20 md:h-screen flex flex-col gap-3 md:gap-5 px-4 py-2.5 md:px-3.5 md:py-5 bg-[#121213]/92 md:bg-[#121213] backdrop-blur-md border-b border-white/[0.07] md:border-b-0">
-              <div className="flex items-center justify-between gap-2 px-1">
-                <BrandMark />
-                <div className="flex items-center gap-1.5 md:hidden">
+            <div className="flex items-center justify-between gap-2 px-1">
+              <BrandMark />
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                onClick={() => void setPrivacyMode(!privacy)}
+                aria-label={privacy ? 'Show financial numbers' : 'Hide financial numbers'}
+                title={privacy ? 'Show financial numbers' : 'Hide financial numbers'}
+                className="rounded-lg text-muted-foreground hover:text-foreground focus-visible:outline focus-visible:outline-ring"
+              >
+                {privacy ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+              </Button>
+              <div className="flex items-center gap-1.5 md:hidden">
                   <Button
                     type="button"
                     variant="ghost"
@@ -171,7 +183,7 @@ export function App() {
                 {!READ_ONLY && (
                   <div className="space-y-0.5">
                     <div className="text-muted-foreground">Net worth</div>
-                    <div className="num text-base font-semibold text-foreground">{money(netWorth(s()))}</div>
+                    <div className="num text-base font-semibold text-foreground"><MaskedValue value={netWorth(s())} /></div>
                   </div>
                 )}
 

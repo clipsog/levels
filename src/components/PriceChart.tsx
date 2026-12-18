@@ -3,6 +3,7 @@ import { createChart, BaselineSeries, LineStyle } from 'lightweight-charts'
 import { Clock, ChevronDown, Landmark } from 'lucide-react'
 import { Button } from '@/components/obsidian/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/obsidian/card'
+import { MaskedValue } from '@/components/MaskedValue'
 
 type PricePoint = { t: number; price: number }
 
@@ -17,10 +18,6 @@ const TIMEFRAMES: Array<{ id: string; label: string }> = [
   { id: '5Y', label: '5Y' },
   { id: '10Y', label: '10Y' },
 ]
-
-function fmtPrice(n: number): string {
-  return Number.isFinite(n) ? n.toFixed(2) : '—'
-}
 
 function fmtDelta(n: number): string {
   return `${n >= 0 ? '+' : '−'}${Math.abs(n).toFixed(2)}`
@@ -211,7 +208,7 @@ export function PriceChart({
       <CardHeader className="px-5 pt-4 pb-2">
         <div className="flex flex-col gap-1">
           <div className="flex items-baseline gap-1.5">
-            <span className="text-3xl font-semibold tracking-[-0.02em] text-foreground tabular-nums">{fmtPrice(price)}</span>
+            <span className="text-3xl font-semibold tracking-[-0.02em] text-foreground tabular-nums"><MaskedValue value={price} /></span>
             <span className="text-xs text-muted-foreground">{currency}</span>
           </div>
           <div className={`text-sm font-medium ${tone}`}>
@@ -220,7 +217,7 @@ export function PriceChart({
           {showAvg && (
             <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
               <Landmark className="size-3.5 shrink-0" />
-              <span>Avg buy {fmtPrice(avgBuyPrice)}</span>
+              <span>Avg buy <MaskedValue value={avgBuyPrice} /></span>
             </div>
           )}
         </div>

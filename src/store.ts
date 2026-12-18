@@ -1,5 +1,5 @@
 import { emptyState, isLegacy, isState, migrateLegacy, normalize, type State } from './state'
-import { today, uid } from './format'
+import { today, money, uid } from './format'
 import { loadLinked } from './linked'
 import { createEnvelope, encryptWithKey, isEnvelope, openEnvelope, type Envelope } from './crypto.mjs'
 
@@ -22,6 +22,41 @@ export function setVaultError(msg: string): void {
 let key: CryptoKey | null = null
 let saltB64: string | null = null
 let pendingEnvelope: Envelope | null = null
+
+/* ---------- Privacy mode (mask monetary values) ---------- */
+const PRIVACY_STORAGE_KEY = 'levels_privacy_mode'
+let privacyEnabled = false
+
+export function privacyMode(): boolean {
+  return privacyEnabled
+}
+
+export function setPrivacyMode(enabled: boolean): void {
+  privacyEnabled = enabled
+  try {
+    localStorage.setItem(PRIVACY_STORAGE_KEY, String(!!enabled))
+  } catch {
+    /* localStorage unavailable — state resets on reload */
+  }
+  renderer()
+}
+
+export function loadPrivacyMode(): void {
+  try {
+    privacyEnabled = localStorage.getItem(PRIVACY_STORAGE_KEY) === 'true'
+  } catch {
+    privacyEnabled = false
+  }
+}
+
+/** Format a monetary value, masking it when privacy mode is enabled.
+ * Useful for legacy template-string views that cannot render <MaskedValue>. */
+export function maskedMoney(n: number, whole = false): string {
+  if (privacyEnabled) return '••••'
+  return money(n, whole)
+}
+
+
 
 export function s(): State {
   return state
@@ -232,6 +267,7 @@ export async function load(): Promise<void> {
     browserCopy = null
   }
   clearPlaintextLocalStorage()
+  loadPrivacyMode()
   await Promise.all([loadState(), loadLinked()])
   async function loadState(): Promise<void> {
     let remote: unknown = undefined

@@ -7,8 +7,9 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/
 import { Input } from '@/components/obsidian/input'
 import { NumberAnimation } from '@/components/obsidian/number-animation'
 import { dateText, money } from '@/format'
+import { MaskedValue } from '@/components/MaskedValue'
 import { ago, categoryOf, instShort, linked, linkedOf } from '@/linked'
-import { s } from '@/store'
+import { s, privacyMode } from '@/store'
 
 type FlowFilter = 'all' | 'in' | 'out'
 
@@ -25,7 +26,7 @@ function BalanceReveal({ value, delay = 100 }: { value: number; delay?: number }
     return () => window.clearTimeout(id)
   }, [delay])
 
-  const shown = ready ? formatted : zeroedCurrency(formatted)
+  const shown = ready ? (privacyMode() ? '••••' : formatted) : zeroedCurrency(formatted)
 
   return (
     <NumberAnimation
@@ -179,7 +180,7 @@ export function AccountsView() {
                       <span>{instShort(a.institution)}</span>
                       <span>
                         {a.available != null && Math.abs(a.available - a.balance) > 0.005
-                          ? `${money(a.available)} available`
+                          ? <><MaskedValue value={a.available} /> available</>
                           : `Synced ${ago(l.institutions.find((i) => (i.institutionId || i.id) === a.institutionId)?.updatedAt ?? l.syncedAt)}`}
                       </span>
                     </div>
@@ -216,7 +217,7 @@ export function AccountsView() {
                   </div>
                   <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
                     <span>{instShort(a.institution)}</span>
-                    <span>{a.limitEstimate != null ? `Limit ${money(a.limitEstimate)}` : 'Credit card'}</span>
+                    <span>{a.limitEstimate != null ? <>Limit <MaskedValue value={a.limitEstimate} /></> : 'Credit card'}</span>
                   </div>
                 </CardContent>
               </Card>
@@ -369,7 +370,7 @@ export function AccountsView() {
                     <span className={`num shrink-0 text-right font-semibold text-[0.95rem] sm:min-w-[5.5rem] ${
                       isIn ? 'text-[#3ddc7a]' : 'text-white/92'
                     }`}>
-                      {isIn ? '+' : ''}{money(Math.abs(t.amount))}
+                      {isIn ? '+' : ''}<MaskedValue value={Math.abs(t.amount)} />
                     </span>
                   </li>
                 )

@@ -3,7 +3,7 @@ import { Badge } from '@/components/obsidian/badge'
 import { Button } from '@/components/obsidian/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/obsidian/card'
 import { btcText, satsText } from '@/bitcoin'
-import { money } from '@/format'
+import { MaskedValue } from '@/components/MaskedValue'
 import { linked } from '@/linked'
 import { s } from '@/store'
 
@@ -36,12 +36,14 @@ export function WealthSplit({ onOpenBitcoin }: { onOpenBitcoin?: () => void }) {
           </Badge>
         </CardHeader>
         <CardContent className="px-5 space-y-1">
-          <div className="num text-2xl font-semibold tracking-[-0.02em] text-foreground">{money(bankTotal)}</div>
+          <div className="num text-2xl font-semibold tracking-[-0.02em] text-foreground"><MaskedValue value={bankTotal} /></div>
           <div className="text-xs text-muted-foreground">
             {bankAssets.length === 0
               ? 'No linked balances yet'
               : `${bankAssets.length} account${bankAssets.length === 1 ? '' : 's'} · deposits & investments`}
-            {debtTotal > 0 ? ` · ${money(debtTotal)} owed` : ''}
+            {debtTotal > 0 ? (
+              <span> · <MaskedValue value={debtTotal} /> owed</span>
+            ) : ''}
           </div>
         </CardContent>
       </Card>

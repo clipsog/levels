@@ -15,13 +15,13 @@ import {
   type HoldingTimeframe,
   loadHoldingViewPrefs,
 } from '@/linked'
-import { money } from '@/format'
 import { fetchMarketChart, type MarketChartResult } from '@/banks'
 import type { LinkedHolding } from '@/linked'
 import { useHoldingsQuotes } from '@/components/holdings/useHoldingsQuotes'
 import { useHoldingsTimeframeReturns } from '@/components/holdings/useHoldingsTimeframeReturns'
 import { HoldingItem } from '@/components/holdings/HoldingItem'
 import { ViewControls } from '@/components/holdings/ViewControls'
+import { MaskedValue } from '@/components/MaskedValue'
 
 export function InvestmentsView({ onOpenConnections }: { onOpenConnections: () => void }) {
   const l = linked()
@@ -278,16 +278,16 @@ export function InvestmentsView({ onOpenConnections }: { onOpenConnections: () =
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div className="rounded-xl bg-white/[0.04] border border-white/[0.07] p-3.5">
                   <div className="text-xs text-muted-foreground">Total value</div>
-                  <div className="num text-xl font-semibold text-foreground">{money(totalValue)}</div>
+                  <div className="num text-xl font-semibold text-foreground"><MaskedValue value={totalValue} /></div>
                 </div>
                 <div className="rounded-xl bg-white/[0.04] border border-white/[0.07] p-3.5">
                   <div className="text-xs text-muted-foreground">Cost basis</div>
-                  <div className="num text-xl font-semibold text-foreground">{money(totalCost)}</div>
+                  <div className="num text-xl font-semibold text-foreground"><MaskedValue value={totalCost} /></div>
                 </div>
                 <div className="rounded-xl bg-white/[0.04] border border-white/[0.07] p-3.5">
                   <div className="text-xs text-muted-foreground">Unrealized gain/loss</div>
                   <div className={`num text-xl font-semibold ${totalGain >= 0 ? 'text-[#3ddc7a]' : 'text-[#f07a6a]'}`}>
-                    {totalGain >= 0 ? '+' : ''}{money(totalGain)} ({totalGainPct >= 0 ? '+' : ''}${totalGainPct.toFixed(1)}%)
+                    {totalGain >= 0 ? '+' : ''}<MaskedValue value={totalGain} /> ({totalGainPct >= 0 ? '+' : ''}${totalGainPct.toFixed(1)}%)
                   </div>
                 </div>
               </div>
@@ -315,7 +315,7 @@ export function InvestmentsView({ onOpenConnections }: { onOpenConnections: () =
                     <div className="min-w-0">
                       <div className="text-sm font-medium text-foreground">{a.name}</div>
                       <div className="text-xs text-muted-foreground">
-                        {instShort(a.institution)}{a.mask ? ` · ••${a.mask}` : ''} · {money(acctValue)}
+                        {instShort(a.institution)}{a.mask ? ` · ••${a.mask}` : ''} · <MaskedValue value={acctValue} />
                       </div>
                     </div>
                     <Badge
@@ -409,7 +409,7 @@ export function InvestmentsView({ onOpenConnections }: { onOpenConnections: () =
                             </div>
                           </div>
                           <span className={`num font-semibold text-right shrink-0 ${isIn ? 'text-[#3ddc7a]' : 'text-white/92'}`}>
-                            {isIn ? '+' : '−'}{money(Math.abs(t.amount))}
+                            {isIn ? '+' : '−'}<MaskedValue value={Math.abs(t.amount)} />
                           </span>
                           <Badge
                             variant="outline"

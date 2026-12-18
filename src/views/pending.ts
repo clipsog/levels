@@ -1,10 +1,10 @@
-import { esc, money, parseAmount, round, str, uid } from '../format'
+import { esc, parseAmount, round, str, uid } from '../format'
 import { fxInfo, loadFx, pendingCadTotal, pendingWaiting, toCad, usdCadRate } from '../pending'
 import type { Currency, PendingItem } from '../state'
-import { commit, rerender, s } from '../store'
+import { commit, maskedMoney, rerender, s } from '../store'
 import { empty, field, type Handlers } from '../ui'
 
-export const cur = (n: number, c: Currency) => (c === 'USD' ? `US${money(n)}` : `C${money(n)}`)
+export const cur = (n: number, c: Currency) => (c === 'USD' ? `US${maskedMoney(n)}` : `C${maskedMoney(n)}`)
 
 function sparkline(item: PendingItem): string {
   const pts = item.updates.slice(-30)
@@ -61,13 +61,13 @@ export function renderPending(mode: 'quick' | 'full'): string {
   if (mode === 'quick') {
     if (!items.length) return ''
     return `<article class="card pending">
-      <header class="card-head"><div><h2>Pending income</h2><p class="muted">Earned, not paid out yet · ${money(total)} CAD in net worth${waiting ? ' (waiting for rate)' : ''}</p></div><button type="button" class="btn link" data-go="cashflow">Manage</button></header>
+      <header class="card-head"><div><h2>Pending income</h2><p class="muted">Earned, not paid out yet · ${maskedMoney(total)} CAD in net worth${waiting ? ' (waiting for rate)' : ''}</p></div><button type="button" class="btn link" data-go="cashflow">Manage</button></header>
       ${items.map(itemBlock).join('')}
       ${rateLine()}
     </article>`
   }
   return `<section class="card pending" id="pending">
-    <header class="card-head"><div><h2>Pending income</h2><p class="muted">Money you've earned but haven't been paid yet. It counts in net worth (in CAD). When it lands in your bank, update the amount (e.g. to what's still owed).</p></div><b>${money(total)}<span class="muted"> CAD</span></b></header>
+    <header class="card-head"><div><h2>Pending income</h2><p class="muted">Money you've earned but haven't been paid yet. It counts in net worth (in CAD). When it lands in your bank, update the amount (e.g. to what's still owed).</p></div><b>${maskedMoney(total)}<span class="muted"> CAD</span></b></header>
     ${
       items.length
         ? items
@@ -81,7 +81,7 @@ export function renderPending(mode: 'quick' | 'full'): string {
                 </div>
                 ${
                   line
-                    ? `<label class="toggle line-toggle"><input type="checkbox" data-change="pending-countline" data-id="${it.id}" ${it.countLine ? 'checked' : ''} /><span>Also count your "${esc(line.name)}" line (${money(line.amount)}/mo) in monthly cash flow. Off by default so the same money isn't counted twice.</span></label>`
+                    ? `<label class="toggle line-toggle"><input type="checkbox" data-change="pending-countline" data-id="${it.id}" ${it.countLine ? 'checked' : ''} /><span>Also count your "${esc(line.name)}" line (${maskedMoney(line.amount)}/mo) in monthly cash flow. Off by default so the same money isn't counted twice.</span></label>`
                     : ''
                 }
                 ${it.updates.length ? `<details class="pend-hist"><summary>${it.updates.length} update${it.updates.length === 1 ? '' : 's'}</summary><ul>${[...it.updates].reverse().slice(0, 30).map((u) => `<li><span>${new Date(u.at).toLocaleDateString('en-CA', { dateStyle: 'medium' })}</span><b class="num">${cur(u.amount, it.currency)}</b></li>`).join('')}</ul></details>` : ''}
