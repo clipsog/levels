@@ -9,7 +9,7 @@ import { Button } from '@/components/obsidian/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/obsidian/card'
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/obsidian/empty'
 import { Spinner } from '@/components/obsidian/spinner'
-import { AccountDonutChart } from '@/components/AccountDonutChart'
+import { AssetPieChart } from '@/components/Dashboard/AssetPieChart'
 import { MaskedValue } from '@/components/MaskedValue'
 import { NetWorthChart } from '@/components/NetWorthChart'
 import { useHoldingsQuotes } from '@/components/holdings/useHoldingsQuotes'
@@ -121,34 +121,14 @@ export function DashboardView({ onOpenAccounts, onOpenInvestments, onOpenBitcoin
     }
   }, [nwPoints, l, cashTotal, debtTotal, quotes])
 
-  const accountSlices = useMemo(() => {
-    const pal = ['#3ddc7a', '#4c9bff', '#a78bfa', '#f59e0b', '#2dd4bf', '#f472b6', '#94a3b8', '#60a5fa']
-    return accounts
-      .filter((a) => a.balance > 0)
-      .map((a, i) => ({
-        id: a.id,
-        label: a.name,
-        sub: instShort(a.institution),
-        value: a.balance,
-        color: pal[i % pal.length],
-        kind: (a.class === 'investment' ? 'investment' : a.class === 'cash' ? 'cash' : 'liability') as 'cash' | 'investment' | 'liability',
-      }))
-  }, [accounts])
-
-  const categorySlices = useMemo(() => {
-    const pal = ['#3ddc7a', '#4c9bff', '#a78bfa', '#f59e0b']
-    const slices: Array<{ id: string; label: string; sub: string; value: number; color: string }> = []
-    if (cashTotal > 0) slices.push({ id: 'cash', label: 'Cash', sub: `${cashAccounts.length} account`, value: cashTotal, color: pal[0] })
-    if (investmentTotal > 0) slices.push({ id: 'investments', label: 'Investments', sub: `${investmentAccounts.length} account`, value: investmentTotal, color: pal[1] })
-    return slices
-  }, [cashTotal, investmentTotal, cashAccounts.length, investmentAccounts.length])
-
   const totalAssets = cashTotal + investmentTotal
 
-  const onDonutSelect = (slice: { kind?: string }) => {
-    if (slice.kind === 'investment') onOpenInvestments()
-    else onOpenAccounts()
-  }
+  const assetBreakdown = useMemo(() => {
+    const slices: Array<{ name: string; value: number; color: string }> = []
+    if (cashTotal > 0) slices.push({ name: 'Cash', value: cashTotal, color: '#3ddc7a' })
+    if (investmentTotal > 0) slices.push({ name: 'Investments', value: investmentTotal, color: '#4c9bff' })
+    return slices
+  }, [cashTotal, investmentTotal])
 
   async function onSyncNow() {
     setBusy(true)
@@ -260,11 +240,9 @@ export function DashboardView({ onOpenAccounts, onOpenInvestments, onOpenBitcoin
         <div className="lg:col-span-5">
           <Card className="ob-card-surface">
             <CardContent className="px-5 pb-4">
-              <AccountDonutChart
-                accountSlices={accountSlices}
-                categorySlices={categorySlices}
+              <AssetPieChart
+                breakdown={assetBreakdown}
                 total={totalAssets}
-                onSelect={onDonutSelect}
               />
             </CardContent>
           </Card>

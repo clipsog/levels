@@ -39,6 +39,7 @@
     "bbqr": "1.2.0",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
+    "echarts": "^6.1.0",
     "express": "^5.1.0",
     "lightweight-charts": "^5.4.0",
     "lucide-react": "^1.88.0",
