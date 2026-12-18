@@ -56,8 +56,6 @@ export function PriceChart({
   const chartRef = useRef<any>(null)
   const seriesRef = useRef<any>(null)
   const baselineRef = useRef<number | null>(null)
-  const [width, setWidth] = useState(0)
-  const [height, setHeight] = useState(260)
   const [scrubbed, setScrubbed] = useState<{ price: number; ts: number; dollars: number; pct: number } | null>(null)
 
   const sorted = useMemo(() => [...points].sort((a, b) => a.t - b.t), [points])
@@ -82,10 +80,15 @@ export function PriceChart({
   useEffect(() => {
     const el = containerRef.current
     if (!el || !hasData) return
+    // Investment chart sizing: the container fills its parent width (width: 100%) and uses a
+    // responsive height — 500px on desktop, 300px on mobile — set via the .price-chart CSS
+    // class (media query in src/style.css). lightweight-charts needs explicit pixel dimensions for
+    // its canvas, so we read clientWidth/clientHeight at init and keep them in sync below with a
+    // ResizeObserver instead of hard-coding fixed width/height constraints.
     const chart = createChart(el, {
       layout: { background: { type: 'solid' as any, color: '#0d0e11' }, textColor: '#e6e6e6' },
-      width: el.clientWidth || 400,
-      height,
+      width: el.clientWidth || 500,
+      height: el.clientHeight || 500,
       autoSize: false,
       leftPriceScale: { visible: false },
       rightPriceScale: {
@@ -149,14 +152,11 @@ export function PriceChart({
       for (const e of entries) {
         const { width: w, height: h } = e.contentRect
         if (w > 0 && h > 0) {
-          setWidth(w)
-          setHeight(Math.max(220, h))
           chart.applyOptions({ width: w, height: Math.max(220, h) })
         }
       }
     })
     ro.observe(el)
-    setWidth(el.clientWidth || 400)
 
     return () => {
       chart.unsubscribeCrosshairMove(handler)
@@ -166,7 +166,7 @@ export function PriceChart({
       seriesRef.current = null
       baselineRef.current = null
     }
-  }, [hasData, baseline, lineColor, height])
+  }, [hasData, baseline, lineColor])
 
   useEffect(() => {
     const chart = chartRef.current
@@ -227,7 +227,7 @@ export function PriceChart({
       </CardHeader>
 
       <CardContent className="pb-3">
-        <div ref={containerRef} className="w-full" style={{ width: width || 400, height, minHeight: 260 }} />
+        <div ref={containerRef} className="w-full price-chart" />
         <div className="mt-3 flex flex-row items-center justify-between gap-3 px-2">
           <div className="flex flex-wrap gap-1">
             {TIMEFRAMES.map((tf) => {
