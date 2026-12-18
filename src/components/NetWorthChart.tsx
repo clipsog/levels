@@ -3,6 +3,7 @@ import { createChart, BaselineSeries, LineStyle } from 'lightweight-charts'
 import { Clock } from 'lucide-react'
 import { Button } from '@/components/obsidian/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/obsidian/card'
+import { MaskedValue } from '@/components/MaskedValue'
 
 type NetWorthPoint = { t: number; netWorth: number }
 
@@ -15,10 +16,6 @@ const TIMEFRAMES: Array<{ id: string; label: string }> = [
   { id: '1Y', label: '1Y' },
   { id: 'ALL', label: 'ALL' },
 ]
-
-function fmtMoney(n: number): string {
-  return Number.isFinite(n) ? n.toFixed(2) : '—'
-}
 
 function fmtDelta(n: number): string {
   return `${n >= 0 ? '+' : '−'}${Math.abs(n).toFixed(2)}`
@@ -186,7 +183,7 @@ export function NetWorthChart({ points, range, rangeLabel, currency, onRangeChan
       <CardHeader className="px-5 pt-4 pb-2">
         <div className="flex flex-col gap-1">
           <div className="flex items-baseline gap-1.5">
-            <span className="text-3xl font-semibold tracking-[-0.02em] text-foreground tabular-nums">{fmtMoney(active.netWorth)}</span>
+            <span className="text-3xl font-semibold tracking-[-0.02em] text-foreground tabular-nums"><MaskedValue value={active.netWorth} /></span>
             <span className="text-xs text-muted-foreground">{currency}</span>
           </div>
           <div className={`text-sm font-medium ${tone}`}>
