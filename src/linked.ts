@@ -48,6 +48,7 @@ export type LinkedHolding = { id: string; accountId: string; ticker: string; nam
 export type HoldingWithQuote = LinkedHolding & {
   currentPrice: number
   dailyReturnPct: number
+  logoUrl: string
 }
 export type Linked = {
   version: 1

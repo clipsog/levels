@@ -182,6 +182,17 @@
   }
 }
 
+/* Holding logo: fixed 24x24 so the row height is stable (no layout shift)
+ * and the icon stays vertically aligned with the ticker text. */
+.holding-logo {
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+  border-radius: 4px;
+  object-fit: cover;
+  background: rgba(255, 255, 255, 0.06);
+}
+
 /* ---------- Legacy manual views compatibility (READ_ONLY = false) ---------- */
 @layer components {
   .legacy-host { display: block; }

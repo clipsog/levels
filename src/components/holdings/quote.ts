@@ -12,6 +12,7 @@ export type HoldingQuote = {
   symbol: string
   currentPrice: number
   dailyReturnPct: number
+  logoUrl?: string
 }
 
 /** Build a quote from a market chart result. Returns null when the live price

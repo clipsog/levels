@@ -9,10 +9,12 @@ type HoldingItemProps = {
   onSelect: (h: LinkedHolding) => void
 }
 
-/** Single holding row: ticker, live price, and day-to-date return with sign/color. */
+/** Single holding row: logo, ticker, live price, and day-to-date return
+ * with sign/color. */
 export function HoldingItem({ p, quote, active, onSelect }: HoldingItemProps) {
   const currentPrice = quote?.currentPrice ?? p.price ?? 0
   const dailyReturnPct = quote?.dailyReturnPct ?? 0
+  const logoUrl = quote?.logoUrl
 
   const gain = (p.value ?? 0) - (p.cost ?? 0)
   const gainPct = p.cost ? (gain / p.cost) * 100 : 0
@@ -27,8 +29,23 @@ export function HoldingItem({ p, quote, active, onSelect }: HoldingItemProps) {
       }`}
     >
       <td className="pr-4 py-2">
-        <div className="text-white/90 truncate">{p.name}</div>
-        <div className="text-xs text-muted-foreground truncate">{p.ticker || '—'}</div>
+        <div className="flex items-center gap-2">
+          {logoUrl ? (
+            <img
+              className="holding-logo"
+              src={logoUrl}
+              alt={`${p.ticker || p.name} logo`}
+              width={24}
+              height={24}
+              loading="lazy"
+              decoding="async"
+            />
+          ) : null}
+          <div className="min-w-0">
+            <div className="text-white/90 truncate">{p.name}</div>
+            <div className="text-xs text-muted-foreground truncate">{p.ticker || '—'}</div>
+          </div>
+        </div>
       </td>
       <td className="text-right pr-4 py-2 text-white/80 truncate">{p.ticker || '—'}</td>
       <td className="text-right pr-4 py-2 num text-muted-foreground">{formatPrice(currentPrice)}</td>
