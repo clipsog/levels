@@ -1,15 +1,16 @@
-import { useMemo, useState, type ReactNode, useEffect, useRef } from 'react'
+import { useMemo, useState, useEffect, useRef } from 'react'
 import { ArrowDownLeft, ArrowRight, ArrowUpRight, Landmark, Plus, RefreshCw } from 'lucide-react'
 import { motion } from 'motion/react'
 import { syncPlaid } from '@/banks'
 import { buildNetWorthSeries, type NetWorthPoint, selectLiveNetWorthHistory } from '@/banks'
-import { btcText } from '@/bitcoin'
+import { getNetWorthTotal, selectNetWorthBreakdown, selectCashAccounts, selectInvestmentAccounts, selectDebtAccounts, selectCryptoAccounts } from '@/calc'
 import { Badge } from '@/components/obsidian/badge'
 import { Button } from '@/components/obsidian/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/obsidian/card'
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/obsidian/empty'
 import { Spinner } from '@/components/obsidian/spinner'
 import { AssetPieChart } from '@/components/Dashboard/AssetPieChart'
+import { AccountSummaryCards } from '@/components/AccountSummaryCards'
 import { MaskedValue } from '@/components/MaskedValue'
 import { NetWorthChart } from '@/components/NetWorthChart'
 import { useHoldingsQuotes } from '@/components/holdings/useHoldingsQuotes'
@@ -23,7 +24,7 @@ type DashboardViewProps = {
   onManageConnections: () => void
 }
 
-export function DashboardView({ onOpenAccounts, onOpenInvestments, onOpenBitcoin, onManageConnections }: DashboardViewProps) {
+export function DashboardView({ onOpenAccounts, onManageConnections }: DashboardViewProps) {
   const l = linked()
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState('')
@@ -42,15 +43,10 @@ export function DashboardView({ onOpenAccounts, onOpenInvestments, onOpenBitcoin
   const { quotes, refresh: refreshQuotes, loading: quotesLoading } = useHoldingsQuotes(holdings)
 
   const cashAccounts = accounts.filter((a) => a.class === 'cash')
-  const investmentAccounts = accounts.filter((a) => a.class === 'investment')
   const liabilityAccounts = accounts.filter((a) => a.class === 'liability')
-  const bitcoinWallets = s().bitcoin.wallets
 
   const cashTotal = cashAccounts.reduce((sum, a) => sum + a.balance, 0)
-  const investmentTotal = investmentAccounts.reduce((sum, a) => sum + a.balance, 0)
   const debtTotal = liabilityAccounts.reduce((sum, a) => sum + a.balance, 0)
-  const holdingCount = holdings.length
-  const btcSats = bitcoinWallets.reduce((sum, w) => sum + (w.snapshot?.balance.total ?? 0), 0)
 
   const currency = (cashAccounts[0]?.currency || 'CAD')
 
@@ -121,14 +117,14 @@ export function DashboardView({ onOpenAccounts, onOpenInvestments, onOpenBitcoin
     }
   }, [nwPoints, l, cashTotal, debtTotal, quotes])
 
-  const totalAssets = cashTotal + investmentTotal
+  const breakdown = useMemo(() => selectNetWorthBreakdown(s()), [s()])
 
-  const assetBreakdown = useMemo(() => {
-    const slices: Array<{ name: string; value: number; color: string }> = []
-    if (cashTotal > 0) slices.push({ name: 'Cash', value: cashTotal, color: '#3ddc7a' })
-    if (investmentTotal > 0) slices.push({ name: 'Investments', value: investmentTotal, color: '#4c9bff' })
-    return slices
-  }, [cashTotal, investmentTotal])
+  const accountCategories = useMemo(() => ({
+    Cash: selectCashAccounts(s()),
+    Investments: selectInvestmentAccounts(s()),
+    'Credit/Debts': selectDebtAccounts(s()),
+    BTC: selectCryptoAccounts(s()),
+  }), [s()])
 
   async function onSyncNow() {
     setBusy(true)
@@ -142,34 +138,6 @@ export function DashboardView({ onOpenAccounts, onOpenInvestments, onOpenBitcoin
       setBusy(false)
     }
   }
-
-  const card = (
-    label: string,
-    value: ReactNode,
-    subtitle: string,
-    icon: ReactNode,
-    onClick: () => void
-  ) => (
-    <Button
-      type="button"
-      variant="ghost"
-      onClick={onClick}
-      className="w-full rounded-xl border border-white/[0.08] bg-white/[0.03] hover:bg-white/[0.07] px-4 py-3 text-left transition-colors group"
-      aria-label={label}
-    >
-      <div className="flex items-center gap-3">
-        <span className="grid place-items-center size-8 rounded-[10px] bg-white/[0.06] border border-white/[0.07] text-[#4c9bff] shrink-0">
-          {icon}
-        </span>
-        <div className="min-w-0">
-          <div className="text-[0.72rem] text-muted-foreground truncate">{label}</div>
-          <div className="num text-sm font-semibold text-foreground">{value}</div>
-          <div className="text-xs text-muted-foreground truncate">{subtitle}</div>
-        </div>
-        <ArrowRight className="size-3.5 text-muted-foreground group-hover:text-white shrink-0" />
-      </div>
-    </Button>
-  )
 
   return (
     <motion.div
@@ -235,49 +203,23 @@ export function DashboardView({ onOpenAccounts, onOpenInvestments, onOpenBitcoin
         </Card>
       </section>
 
-      {/* Middle row: donut + summary cards */}
+      {/* Middle row: pie chart + account summary cards */}
       <section aria-label="Assets" className="grid grid-cols-1 lg:grid-cols-12 gap-4">
         <div className="lg:col-span-5">
           <Card className="ob-card-surface">
             <CardContent className="px-5 pb-4">
               <AssetPieChart
-                breakdown={assetBreakdown}
-                total={totalAssets}
+                breakdown={Object.entries(breakdown).map(([name, value]) => ({
+                  name,
+                  value,
+                }))}
+                total={getNetWorthTotal(breakdown)}
               />
             </CardContent>
           </Card>
         </div>
         <div className="lg:col-span-7">
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-            {card(
-              'Cash',
-              <MaskedValue value={cashTotal} />,
-              `${cashAccounts.length} account${cashAccounts.length === 1 ? '' : 's'}`,
-              <Landmark className="size-4" />,
-              onOpenAccounts
-            )}
-            {card(
-              'Investments',
-              <MaskedValue value={investmentTotal} />,
-              `${investmentAccounts.length} account${investmentAccounts.length === 1 ? '' : 's'} · ${holdingCount} holding${holdingCount === 1 ? '' : 's'}`,
-              <Plus className="size-4" />,
-              onOpenInvestments
-            )}
-            {card(
-              'Credit & Debt',
-              <MaskedValue value={debtTotal} />,
-              `${liabilityAccounts.length} account${liabilityAccounts.length === 1 ? '' : 's'}`,
-              <Plus className="size-4" />,
-              onOpenAccounts
-            )}
-            {card(
-              'Bitcoin',
-              bitcoinWallets.length ? `${btcText(btcSats)} BTC` : '—',
-              `${bitcoinWallets.length} wallet${bitcoinWallets.length === 1 ? '' : 's'}`,
-              <Plus className="size-4" />,
-              onOpenBitcoin
-            )}
-          </div>
+          <AccountSummaryCards categories={accountCategories} />
         </div>
       </section>
 

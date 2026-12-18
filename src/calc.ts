@@ -1,8 +1,8 @@
-import { lineCounts, pendingCadTotal } from './pending'
-import { round, today } from './format'
+import { lineCounts, pendingCadTotal } from './pending.ts'
+import { round, today } from './format.ts'
 import type { CreditCard, Holding, State } from './state'
 import watchFile from './data/watchlist.json'
-import { investDuplicateOf, cardDuplicateOf, duplicateOf, linkedOf, manualDuplicates, spendingTx } from './linked'
+import { investDuplicateOf, cardDuplicateOf, duplicateOf, linkedOf, manualDuplicates, spendingTx, linked } from './linked.ts'
 
 export type WatchName = {
   id: string
@@ -153,4 +153,67 @@ export function heldTickers(s: State): Set<string> {
 export function groupOf(h: Holding): string {
   const w = watchFor(h.ticker)
   return w ? (WAVE_LABEL[w.wave] ?? w.wave) : h.sector.trim() || 'Unassigned'
+}
+
+/** Sum all categories in a net-worth breakdown. Used by both the line graph
+ * and the pie chart so they always display the same total. */
+export function getNetWorthTotal(breakdown: Record<string, number>): number {
+  return round(Object.values(breakdown).reduce((sum, v) => sum + v, 0))
+}
+
+/** Live net-worth breakdown by category. Cash, investments, debt and crypto
+ * values are computed from the current state (manual + linked + bitcoin). */
+export function selectNetWorthBreakdown(s: State): Record<string, number> {
+  const l = linked()
+  const cash = round(
+    sum(countedManualAccounts(s).filter((a) => a.kind === 'chequing' || a.kind === 'savings').map((a) => a.balance)) +
+      sum((l?.accounts.filter((a) => a.class === 'cash') ?? []).map((a) => a.balance))
+  )
+  const investments = round(
+    portfolio(s).value +
+      sum((l?.accounts.filter((a) => a.class === 'investment') ?? []).map((a) => a.balance)) +
+      sum(countedInvestAccounts(s).map((a) => a.balance))
+  )
+  const debt = round(
+    sum(s.debts.map((d) => d.balance)) +
+      sum((l?.accounts.filter((a) => a.class === 'liability') ?? []).map((a) => a.balance)) +
+      cardsOwing(s)
+  )
+  const crypto = round(s.bitcoin.wallets.reduce((sum, w) => sum + (w.snapshot?.balance.total ?? 0), 0))
+
+  return { Cash: cash, Investments: investments, Debt: -debt, Crypto: crypto }
+}
+
+/** Manual + linked cash accounts (chequing/savings only). */
+export function selectCashAccounts(s: State): Array<{ name: string; balance: number }> {
+  const l = linked()
+  const manual = countedManualAccounts(s)
+    .filter((a) => a.kind === 'chequing' || a.kind === 'savings')
+    .map((a) => ({ name: a.name, balance: a.balance }))
+  const linkedAccts = (l?.accounts.filter((a) => a.class === 'cash') ?? []).map((a) => ({ name: a.name, balance: a.balance }))
+  return [...manual, ...linkedAccts]
+}
+
+/** Manual + linked investment accounts. */
+export function selectInvestmentAccounts(s: State): Array<{ name: string; balance: number }> {
+  const l = linked()
+  const manual = countedInvestAccounts(s).map((a) => ({ name: a.name, balance: a.balance }))
+  const linkedAccts = (l?.accounts.filter((a) => a.class === 'investment') ?? []).map((a) => ({ name: a.name, balance: a.balance }))
+  return [...manual, ...linkedAccts]
+}
+
+/** Manual debts + linked liability accounts. */
+export function selectDebtAccounts(s: State): Array<{ name: string; balance: number }> {
+  const l = linked()
+  const manual = s.debts.map((d) => ({ name: d.name, balance: d.balance }))
+  const linkedAccts = (l?.accounts.filter((a) => a.class === 'liability') ?? []).map((a) => ({ name: a.name, balance: a.balance }))
+  return [...manual, ...linkedAccts]
+}
+
+/** Bitcoin wallets as crypto accounts. */
+export function selectCryptoAccounts(s: State): Array<{ name: string; balance: number }> {
+  return s.bitcoin.wallets.map((w) => ({
+    name: w.name || 'Bitcoin wallet',
+    balance: w.snapshot?.balance.total ?? 0,
+  }))
 }
