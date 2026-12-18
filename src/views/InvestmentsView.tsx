@@ -11,6 +11,8 @@ import { ago, instShort, linked } from '@/linked'
 import { money } from '@/format'
 import { fetchMarketChart, type MarketChartResult } from '@/banks'
 import type { LinkedHolding } from '@/linked'
+import { useHoldingsQuotes } from '@/components/holdings/useHoldingsQuotes'
+import { HoldingItem } from '@/components/holdings/HoldingItem'
 
 export function InvestmentsView({ onOpenConnections }: { onOpenConnections: () => void }) {
   const l = linked()
@@ -71,6 +73,9 @@ export function InvestmentsView({ onOpenConnections }: { onOpenConnections: () =
     }
     return [...byTicker.values()].sort((a, b) => (b.value ?? 0) - (a.value ?? 0))
   }, [allHoldings])
+
+  // Live quotes for all held tickers, refreshed on a 30s poll interval.
+  const quotes = useHoldingsQuotes(holdings)
 
   const selected = useMemo(() => holdings.find((h) => h.id === selectedId) ?? holdings[0] ?? null, [holdings, selectedId])
 
@@ -299,9 +304,10 @@ export function InvestmentsView({ onOpenConnections }: { onOpenConnections: () =
                           <tr className="text-xs text-muted-foreground">
                             <th className="text-left pb-2 pr-4">Security</th>
                             <th className="text-left pb-2 pr-4">Ticker</th>
+                            <th className="text-right pb-2 pr-4">Price</th>
+                            <th className="text-right pb-2 pr-4">Daily return</th>
                             <th className="text-right pb-2 pr-4">Type</th>
                             <th className="text-right pb-2 pr-4">Qty</th>
-                            <th className="text-right pb-2 pr-4">Price</th>
                             <th className="text-right pb-2 pr-4">Cost</th>
                             <th className="text-right pb-2">Value</th>
                             <th className="text-right pb-2">Gain / loss</th>
@@ -309,37 +315,10 @@ export function InvestmentsView({ onOpenConnections }: { onOpenConnections: () =
                         </thead>
                         <tbody>
                           {pos.map((p) => {
-                            const gain = (p.value ?? 0) - (p.cost ?? 0)
-                            const gainPct = p.cost ? (gain / p.cost) * 100 : 0
                             const active = p.id === selectedId
-                            const isIn = gain >= 0
+                            const quote = quotes.get(p.ticker || p.name)
                             return (
-                              <tr
-                                key={p.id}
-                                onClick={() => void handleSelect(p)}
-                                className={`text-xs group cursor-pointer hover:bg-white/[0.03] transition-colors ${
-                                  active ? 'bg-white/[0.06] border-l-2 border-[#3ddc7a]' : ''
-                                }`}
-                              >
-                                <td className="pr-4 py-2">
-                                  <div className="text-white/90 truncate">{p.name}</div>
-                                  <div className="text-xs text-muted-foreground truncate">{instShort(p.name)}</div>
-                                </td>
-                                <td className="text-right pr-4 py-2 text-white/80 truncate">{p.ticker || '—'}</td>
-                                <td className="text-right pr-4 py-2 text-muted-foreground">{p.type}</td>
-                                <td className="text-right pr-4 py-2 num text-muted-foreground">{p.qty?.toFixed(4) ?? '—'}</td>
-                                <td className="text-right pr-4 py-2 num text-muted-foreground">{money(p.price ?? 0)}</td>
-                                <td className="text-right pr-4 py-2 num text-muted-foreground">{money(p.cost ?? 0)}</td>
-                                <td className="text-right pr-4 py-2 num">
-                                  <span className={`font-medium ${isIn ? 'text-[#3ddc7a]' : 'text-[#f07a6a]'}`}>
-                                    {money(p.value ?? 0)}
-                                  </span>
-                                  <br />
-                                  <span className={`text-[0.7rem] ${isIn ? 'text-[#3ddc7a]/90' : 'text-[#f07a6a]/90'}`}>
-                                    {isIn ? '+' : ''}${gainPct.toFixed(1)}%
-                                  </span>
-                                </td>
-                              </tr>
+                              <HoldingItem key={p.id} p={p} quote={quote} active={active} onSelect={handleSelect} />
                             )
                           })}
                         </tbody>

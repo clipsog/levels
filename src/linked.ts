@@ -42,7 +42,13 @@ export type LinkedTx = {
   source?: string
   sourceTxId?: string | null
 }
-export type LinkedHolding = { id: string; accountId: string; ticker: string; name: string; type: string; qty: number; cost: number | null; price: number | null; value: number }
+export type LinkedHolding = { id: string; accountId: string; ticker: string; name: string; type: string; qty: number; cost: number | null; price: number | null; value: number; currentPrice?: number; dailyReturnPct?: number }
+
+/** A holding enriched with live quote data (current price + day-to-date return). */
+export type HoldingWithQuote = LinkedHolding & {
+  currentPrice: number
+  dailyReturnPct: number
+}
 export type Linked = {
   version: 1
   syncedAt: string
