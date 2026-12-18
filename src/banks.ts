@@ -3,6 +3,8 @@
  * connect / sign in again (a visible window opens on the bank's own sign-in page),
  * sync now (headless), and disconnect. Every call goes to the local Levels server only.
  */
+import { round } from './format.ts'
+
 const HDR = { 'x-levels': '1' }
 
 export type BankInfo = {
@@ -362,4 +364,39 @@ export function toneOf(id: string): string {
   let h = 0
   for (const c of id) h = (h * 31 + c.charCodeAt(0)) >>> 0
   return TONES[h % TONES.length]
+}
+
+/** Build live net-worth history points: keeps existing historical snapshot
+ * points (strictly before now) and appends the current live net-worth value
+ * as the latest point, so the chart always ends with the real-time number.
+ *
+ * Live net worth = cash + sum(qty × currentPrice for each holding) − debt.
+ */
+export function selectLiveNetWorthHistory({
+  history,
+  holdings,
+  cash,
+  debt,
+  quotes,
+  now = Date.now(),
+}: {
+  history: NetWorthPoint[]
+  holdings: Array<{ ticker: string; qty: number }>
+  cash: number
+  debt: number
+  quotes: Map<string, { currentPrice: number }>
+  now?: number
+}): NetWorthPoint[] {
+  let liveInv = 0
+  for (const h of holdings.filter((h) => h.ticker && h.qty > 0)) {
+    const q = quotes.get(h.ticker)
+    if (q && Number.isFinite(q.currentPrice)) liveInv += h.qty * q.currentPrice
+  }
+  const liveNetWorth = round(cash + liveInv - debt)
+
+  const livePoints = history
+    .filter((p) => Number.isFinite(p.t) && p.t < now)
+    .concat({ t: now, netWorth: liveNetWorth })
+
+  return livePoints
 }

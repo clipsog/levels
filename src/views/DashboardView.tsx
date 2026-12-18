@@ -1,8 +1,8 @@
-import { useMemo, useState, type ReactNode, useEffect } from 'react'
+import { useMemo, useState, type ReactNode, useEffect, useRef } from 'react'
 import { ArrowDownLeft, ArrowRight, ArrowUpRight, Landmark, Plus, RefreshCw } from 'lucide-react'
 import { motion } from 'motion/react'
 import { syncPlaid } from '@/banks'
-import { buildNetWorthSeries, type NetWorthPoint } from '@/banks'
+import { buildNetWorthSeries, type NetWorthPoint, selectLiveNetWorthHistory } from '@/banks'
 import { btcText } from '@/bitcoin'
 import { Badge } from '@/components/obsidian/badge'
 import { Button } from '@/components/obsidian/button'
@@ -12,6 +12,7 @@ import { Spinner } from '@/components/obsidian/spinner'
 import { AccountDonutChart } from '@/components/AccountDonutChart'
 import { MaskedValue } from '@/components/MaskedValue'
 import { NetWorthChart } from '@/components/NetWorthChart'
+import { useHoldingsQuotes } from '@/components/holdings/useHoldingsQuotes'
 import { ago, instShort, linked } from '@/linked'
 import { s } from '@/store'
 
@@ -31,9 +32,14 @@ export function DashboardView({ onOpenAccounts, onOpenInvestments, onOpenBitcoin
   const [nwRangeLabel, setNwRangeLabel] = useState<string>('past year')
   const [nwLoading, setNwLoading] = useState(false)
 
+  const chartPointsRef = useRef<NetWorthPoint[]>([])
+  const lastChartUpdate = useRef(0)
+  const [chartPoints, setChartPoints] = useState<NetWorthPoint[]>([])
+
   const accounts = useMemo(() => (l ? l.accounts : []), [l])
   const transactions = useMemo(() => (l ? l.transactions : []), [l])
   const holdings = useMemo(() => (l ? l.holdings : []), [l])
+  const quotes = useHoldingsQuotes(holdings)
 
   const cashAccounts = accounts.filter((a) => a.class === 'cash')
   const investmentAccounts = accounts.filter((a) => a.class === 'investment')
@@ -86,6 +92,34 @@ export function DashboardView({ onOpenAccounts, onOpenInvestments, onOpenBitcoin
     load()
     return () => { cancelled = true }
   }, [l, cashTotal, debtTotal, nwRange])
+
+  // Build live net-worth points: historical snapshots + live latest value,
+  // debounced to at most once per second to avoid chart thrashing on price polls.
+  useEffect(() => {
+    if (!l || nwPoints.length === 0) return
+    const now = Date.now()
+    const live = selectLiveNetWorthHistory({
+      history: nwPoints,
+      holdings: l.holdings.map((h) => ({ ticker: h.ticker, qty: h.qty })),
+      cash: cashTotal,
+      debt: debtTotal,
+      quotes: new Map([...quotes.entries()].map(([sym, q]) => [sym, { currentPrice: q.currentPrice }])),
+      now,
+    })
+    const elapsed = now - lastChartUpdate.current
+    if (elapsed >= 1000) {
+      lastChartUpdate.current = now
+      chartPointsRef.current = live
+      setChartPoints(live)
+    } else {
+      const id = setTimeout(() => {
+        lastChartUpdate.current = Date.now()
+        chartPointsRef.current = live
+        setChartPoints(live)
+      }, 1000 - elapsed)
+      return () => clearTimeout(id)
+    }
+  }, [nwPoints, l, cashTotal, debtTotal, quotes])
 
   const accountSlices = useMemo(() => {
     const pal = ['#3ddc7a', '#4c9bff', '#a78bfa', '#f59e0b', '#2dd4bf', '#f472b6', '#94a3b8', '#60a5fa']
@@ -198,18 +232,18 @@ export function DashboardView({ onOpenAccounts, onOpenInvestments, onOpenBitcoin
           <CardContent className="px-0 py-0">
             <div className="px-5 pt-4">
               <NetWorthChart
-                points={nwPoints}
+                points={chartPoints}
                 range={nwRange}
                 rangeLabel={nwRangeLabel}
                 currency={currency}
                 onRangeChange={setNwRange}
               />
-              {nwLoading && nwPoints.length === 0 && (
+              {nwLoading && chartPoints.length === 0 && (
                 <div className="mt-4 px-5 text-xs text-muted-foreground text-center">
                   Loading net worth…
                 </div>
               )}
-              {!nwLoading && nwPoints.length === 0 && l && (
+              {!nwLoading && chartPoints.length === 0 && l && (
                 <div className="mt-4 px-5 text-xs text-muted-foreground text-center">
                   Sync to build your net-worth history.
                 </div>

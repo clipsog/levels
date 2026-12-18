@@ -7,6 +7,10 @@ import { MaskedValue } from '@/components/MaskedValue'
 
 type NetWorthPoint = { t: number; netWorth: number }
 
+/** Net-worth line chart. The `points` prop is supplied by DashboardView, which
+ * now builds the series from historical snapshots plus the current live
+ * net-worth value (cash + live market value of holdings − debt) as the latest
+ * point, via selectLiveNetWorthHistory in src/banks.ts. */
 const TIMEFRAMES: Array<{ id: string; label: string }> = [
   { id: '1W', label: '1W' },
   { id: '1M', label: '1M' },
