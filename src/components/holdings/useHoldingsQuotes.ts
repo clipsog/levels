@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { fetchMarketChart } from '@/banks'
-import type { LinkedHolding } from '@/linked'
 import { computeQuote, type HoldingQuote } from './quote'
 import { resolveLogoUrl } from './logo'
 import { priceProvider } from '@/services/priceProvider'
@@ -10,7 +9,7 @@ const POLL_INTERVAL_MS = 30_000
 /** Fetch live quotes (+ logo URL) for every unique ticker among the given
  * holdings. Quotes come from the market chart service; logos are resolved
  * best-effort from a public logo service with a placeholder fallback. */
-async function fetchQuotes(holdings: LinkedHolding[]): Promise<Map<string, HoldingQuote>> {
+async function fetchQuotes(holdings: Array<{ ticker: string; qty?: number }>): Promise<Map<string, HoldingQuote>> {
   const tickers = [...new Set(holdings.map((h) => h.ticker).filter(Boolean))] as string[]
   if (tickers.length === 0) return new Map()
 
@@ -55,7 +54,7 @@ async function fetchQuotes(holdings: LinkedHolding[]): Promise<Map<string, Holdi
   return map
 }
 
-export function useHoldingsQuotes(holdings: LinkedHolding[]): {
+export function useHoldingsQuotes(holdings: Array<{ ticker: string; qty?: number }>): {
   quotes: Map<string, HoldingQuote>
   refresh: () => void
   loading: boolean

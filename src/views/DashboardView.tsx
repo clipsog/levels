@@ -41,8 +41,16 @@ export function DashboardView({ onOpenAccounts, onManageConnections }: Dashboard
 
   const accounts = useMemo(() => (l ? l.accounts : []), [l])
   const transactions = useMemo(() => (l ? l.transactions : []), [l])
-  const holdings = useMemo(() => (l ? l.holdings : []), [l])
-  const { quotes, refresh: refreshQuotes, loading: quotesLoading } = useHoldingsQuotes(holdings)
+  const linkedHoldings = useMemo(() => (l ? l.holdings : []), [l])
+  const manualHoldings = useMemo(() => s().investing.holdings, [s()])
+  // Fetch live quotes for both linked (broker) and manual holdings so
+  // investmentsTotal() can read live prices for every holding via the
+  // priceProvider cache. Duplicates are collapsed inside the hook.
+  const allQuoteHoldings = useMemo(
+    () => [...linkedHoldings, ...manualHoldings],
+    [linkedHoldings, manualHoldings],
+  )
+  const { quotes, refresh: refreshQuotes, loading: quotesLoading } = useHoldingsQuotes(allQuoteHoldings)
 
   const cashAccounts = accounts.filter((a) => a.class === 'cash')
   const liabilityAccounts = accounts.filter((a) => a.class === 'liability')
