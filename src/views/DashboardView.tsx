@@ -214,6 +214,12 @@ export function DashboardView({ onOpenAccounts, onManageConnections }: Dashboard
                   value,
                 }))}
                 total={getNetWorthTotal(breakdown)}
+                subCategories={new Map(
+                  Object.entries(accountCategories).map(([cat, accounts]) => [
+                    cat,
+                    accounts.map((a) => ({ name: a.name, value: a.balance })),
+                  ]),
+                )}
               />
             </CardContent>
           </Card>
