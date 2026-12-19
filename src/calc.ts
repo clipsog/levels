@@ -3,6 +3,7 @@ import { round, today } from './format.ts'
 import type { CreditCard, Holding, State } from './state'
 import watchFile from './data/watchlist.json'
 import { investDuplicateOf, cardDuplicateOf, duplicateOf, linkedOf, manualDuplicates, spendingTx, linked } from './linked.ts'
+import { priceProvider } from './services/priceProvider.ts'
 
 export type WatchName = {
   id: string
@@ -95,7 +96,10 @@ export function manualInvestTotal(s: State): number {
   return sum(countedInvestAccounts(s).map((a) => a.balance))
 }
 export function investmentsTotal(s: State): number {
-  return round(portfolio(s).value + linkedInvestments() + manualInvestTotal(s))
+  const liveHoldingsValue = sum(
+    s.investing.holdings.filter((h) => h.qty > 0).map((h) => h.qty * priceProvider.getLivePrice(h.ticker))
+  )
+  return round(liveHoldingsValue + linkedInvestments() + manualInvestTotal(s))
 }
 /** Net worth without pending income. */
 export function netWorthCore(s: State): number {

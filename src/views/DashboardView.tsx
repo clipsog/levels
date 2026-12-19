@@ -5,7 +5,7 @@ import { syncPlaid } from '@/banks'
 import { buildNetWorthSeries, type NetWorthPoint, selectLiveNetWorthHistory } from '@/banks'
 import { aggregateBalances } from '@/utils/aggregateBalances'
 import { round } from '@/format'
-import { selectCashAccounts, selectInvestmentAccounts, selectDebtAccounts, selectCryptoAccounts } from '@/calc'
+import { investmentsTotal, selectCashAccounts, selectInvestmentAccounts, selectDebtAccounts, selectCryptoAccounts } from '@/calc'
 import { Badge } from '@/components/obsidian/badge'
 import { Button } from '@/components/obsidian/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/obsidian/card'
@@ -119,16 +119,15 @@ export function DashboardView({ onOpenAccounts, onManageConnections }: Dashboard
     }
   }, [nwPoints, l, cashTotal, debtTotal, quotes])
 
-  // Live investments value using the same inputs as the graph chart
-  // (selectLiveNetWorthHistory in src/banks.ts), so both charts share one source.
+  // Live investments value using live market prices for each holding,
+  // matching selectLiveNetWorthHistory in src/banks.ts so both charts
+  // share one source. investmentsTotal() reads live prices from the
+  // priceProvider cache (populated by useHoldingsQuotes).
   const liveInvestments = useMemo(() => {
-    let inv = 0
-    for (const h of (l?.holdings ?? []).filter((h) => h.ticker && h.qty > 0)) {
-      const q = quotes.get(h.ticker)
-      if (q && Number.isFinite(q.currentPrice)) inv += h.qty * q.currentPrice
-    }
-    return round(inv)
-  }, [l, quotes])
+    // quotes is a dependency so this recomputes when live prices refresh.
+    void quotes
+    return round(investmentsTotal(s()))
+  }, [l, quotes, s()])
 
   const aggregated = useMemo(() => aggregateBalances({
     cash: cashTotal,

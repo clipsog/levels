@@ -3,6 +3,7 @@ import { fetchMarketChart } from '@/banks'
 import type { LinkedHolding } from '@/linked'
 import { computeQuote, type HoldingQuote } from './quote'
 import { resolveLogoUrl } from './logo'
+import { priceProvider } from '@/services/priceProvider'
 
 const POLL_INTERVAL_MS = 30_000
 
@@ -47,6 +48,9 @@ async function fetchQuotes(holdings: LinkedHolding[]): Promise<Map<string, Holdi
   const map = new Map<string, HoldingQuote>()
   for (const [symbol, quote] of quotesBySymbol) {
     map.set(symbol, { ...quote, logoUrl: logosBySymbol.get(symbol) })
+    // Populate the price provider cache so selectors can read live prices
+    // synchronously via getLivePrice().
+    priceProvider.setPrice(symbol, quote.currentPrice)
   }
   return map
 }
