@@ -15,7 +15,7 @@ export function AccountSummaryCards({ categories }: AccountSummaryCardsProps) {
   const categoryOrder = ['Cash', 'Investments', 'Credit/Debts', 'BTC']
 
   return (
-    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+    <div className="grid grid-cols-2 gap-3">
       {categoryOrder.map((cat) => {
         const accounts = categories[cat] ?? []
         const total = accounts.reduce((sum, a) => sum + a.balance, 0)
