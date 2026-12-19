@@ -92,6 +92,29 @@ export type PendingItem = {
 }
 export type Pending = { items: PendingItem[]; fxOverride: number | null }
 
+export type BillFrequency = 'weekly' | 'monthly' | 'quarterly' | 'yearly'
+
+export type RecurringBill = {
+  id: string
+  name: string
+  amount: number
+  frequency: BillFrequency
+  nextDue: string   // YYYY-MM-DD
+  paid: boolean
+  category: string
+  note: string
+}
+
+export type Expense = {
+  id: string
+  name: string
+  amount: number
+  category: string
+  date: string    // YYYY-MM-DD
+  note: string
+  paid: boolean
+}
+
 export type State = {
   version: typeof VERSION
   accounts: Account[]
@@ -100,6 +123,8 @@ export type State = {
   debts: Debt[]
   credit: { score: number | null; history: ScorePoint[]; cards: CreditCard[] }
   investing: { holdings: Holding[]; watch: Record<string, WatchTrack>; earnings: EarningsEntry[]; accounts: InvestAccount[] }
+  recurringBills: RecurringBill[]
+  expenses: Expense[]
   migratedFrom?: { version: number; at: string; notes: string[] }
   /** Your choices about linked bank data. The bank data itself is stored separately (GET /api/linked). */
   /** Money earned but not paid out yet (Clipping first). */
@@ -127,6 +152,8 @@ export function emptyState(): State {
     debts: [],
     credit: { score: null, history: [], cards: [] },
     investing: { holdings: [], watch: {}, earnings: [], accounts: [] },
+    recurringBills: [],
+    expenses: [],
     linkedPrefs: { dupOf: {}, txCategory: {}, merchantCategory: {}, dismissed: [] },
     pending: { items: [], fxOverride: null },
     bitcoin: emptyBitcoinState(),
@@ -163,6 +190,8 @@ export function normalize(s: State): State {
   s.investing.holdings ??= []
   s.investing.watch ??= {}
   s.investing.earnings ??= []
+  s.recurringBills ??= []
+  s.expenses ??= []
   s.linkedPrefs ??= { dupOf: {}, txCategory: {}, merchantCategory: {}, dismissed: [] }
   s.linkedPrefs.dupOf ??= {}
   s.linkedPrefs.txCategory ??= {}

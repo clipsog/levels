@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Activity, Bitcoin, Download, Eye, EyeOff, Landmark, Link, Lock, Layout, TrendingUp } from 'lucide-react'
+import { Activity, Bitcoin, CreditCard, Download, Eye, EyeOff, Landmark, Link, Lock, Layout, TrendingUp } from 'lucide-react'
 import { AnimatePresence, MotionConfig } from 'motion/react'
 import { BrandMark } from '@/components/BrandMark'
 import { LegacyViewHost, type LegacyView } from '@/components/LegacyViewHost'
@@ -15,10 +15,11 @@ import { AccountsView } from '@/views/AccountsView'
 import { BitcoinView } from '@/views/BitcoinView'
 import { ConnectionsView } from '@/views/ConnectionsView'
 import { DashboardView } from '@/views/DashboardView'
+import { ExpensesPage } from '@/views/ExpensesView'
 import { InvestmentsView } from '@/views/InvestmentsView'
 import { LockScreen } from '@/views/LockScreen'
 
-type View = LegacyView | 'dashboard' | 'accounts' | 'investments' | 'bitcoin' | 'connections' | 'connect'
+type View = LegacyView | 'dashboard' | 'accounts' | 'investments' | 'bitcoin' | 'connections' | 'connect' | 'expenses'
 
 const FULL_VIEWS: Array<{ id: View; label: string }> = [
   { id: 'overview', label: 'Overview' },
@@ -28,6 +29,7 @@ const FULL_VIEWS: Array<{ id: View; label: string }> = [
   { id: 'debt', label: 'Debt' },
   { id: 'credit', label: 'Credit' },
   { id: 'investing', label: 'Investing' },
+  { id: 'expenses', label: 'Expenses' },
   { id: 'bitcoin', label: 'Bitcoin' },
   { id: 'connect', label: 'Connect a bank' },
 ]
@@ -170,6 +172,8 @@ export function App() {
                           <Bitcoin className="size-4 shrink-0" />
                         ) : item.id === 'connections' ? (
                           <Link className="size-4 shrink-0" />
+                        ) : item.id === 'expenses' ? (
+                          <CreditCard className="size-4 shrink-0" />
                         ) : (
                           <Landmark className="size-4 shrink-0" />
                         ))}
@@ -248,6 +252,8 @@ export function App() {
                       <BitcoinView />
                     ) : view === 'connections' ? (
                       <ConnectionsView />
+                    ) : view === 'expenses' ? (
+                      <ExpensesPage />
                     ) : (
                       <LegacyViewHost view={view as LegacyView} version={version} />
                     )

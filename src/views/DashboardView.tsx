@@ -1,5 +1,5 @@
 import { useMemo, useState, useEffect, useRef } from 'react'
-import { ArrowDownLeft, ArrowRight, ArrowUpRight, Landmark, Plus, RefreshCw } from 'lucide-react'
+import { ArrowDownLeft, ArrowRight, ArrowUpRight, Clock, Landmark, Plus, RefreshCw } from 'lucide-react'
 import { motion } from 'motion/react'
 import { syncPlaid } from '@/banks'
 import { buildNetWorthSeries, type NetWorthPoint, selectLiveNetWorthHistory } from '@/banks'
@@ -17,7 +17,7 @@ import { MaskedValue } from '@/components/MaskedValue'
 import { NetWorthChart } from '@/components/NetWorthChart'
 import { useHoldingsQuotes } from '@/components/holdings/useHoldingsQuotes'
 import { ago, instShort, linked } from '@/linked'
-import { s } from '@/store'
+import { s, selectUpcomingBills, selectTotalRecurring } from '@/store'
 
 type DashboardViewProps = {
   onOpenAccounts: () => void
@@ -224,6 +224,45 @@ export function DashboardView({ onOpenAccounts, onManageConnections }: Dashboard
                   Sync to build your net-worth history.
                 </div>
               )}
+            </div>
+          </CardContent>
+        </Card>
+      </section>
+
+      {/* Upcoming bills widget */}
+      <section aria-label="Upcoming bills" className="overflow-hidden">
+        <Card className="ob-card-surface">
+          <CardContent className="px-0 py-0">
+            <div className="px-5 pt-4">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <CardTitle className="text-sm font-medium text-foreground">Upcoming bills</CardTitle>
+                  <CardDescription className="text-xs">Recurring bills due in the next 30 days</CardDescription>
+                </div>
+                <div className="text-right tabular-nums text-xs font-semibold text-foreground">
+                  {new Intl.NumberFormat('en-CA', { style: 'currency', currency: 'CAD' }).format(selectTotalRecurring())}
+                </div>
+              </div>
+              <div className="mt-3 space-y-1.5">
+                {selectUpcomingBills(30).length > 0 ? (
+                  selectUpcomingBills(30).map((b) => (
+                    <div key={b.id} className="flex items-center justify-between gap-3 px-2 py-1.5 rounded-lg hover:bg-white/[0.03] cursor-default group">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <Clock className="size-3.5 shrink-0 text-muted-foreground" />
+                        <div className="min-w-0">
+                          <div className="text-xs font-medium text-foreground truncate">{b.name}</div>
+                          <div className="text-[0.65rem] text-muted-foreground">{b.nextDue} &bull; {b.frequency}</div>
+                        </div>
+                      </div>
+                      <div className="text-right tabular-nums text-xs">
+                        {new Intl.NumberFormat('en-CA', { style: 'currency', currency: 'CAD' }).format(b.amount)}
+                      </div>
+                    </div>
+                  ))
+                ) : (
+                  <div className="text-xs text-muted-foreground text-center py-4">No upcoming bills.</div>
+                )}
+              </div>
             </div>
           </CardContent>
         </Card>

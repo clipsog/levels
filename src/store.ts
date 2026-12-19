@@ -1,4 +1,4 @@
-import { emptyState, isLegacy, isState, migrateLegacy, normalize, type State } from './state'
+import { emptyState, isLegacy, isState, migrateLegacy, normalize, type State, type RecurringBill, type Expense, type BillFrequency } from './state'
 import { today, money, uid } from './format'
 import { loadLinked } from './linked'
 import { createEnvelope, encryptWithKey, isEnvelope, openEnvelope, type Envelope } from './crypto.mjs'
@@ -56,6 +56,109 @@ export function maskedMoney(n: number, whole = false): string {
   return money(n, whole)
 }
 
+/* ---------------- Recurring bills & one-off expenses ---------------- */
+
+/** All recurring bills. */
+export function selectRecurringBills(): RecurringBill[] {
+  return [...state.recurringBills]
+}
+
+/** Recurring bills due within the next `days` days (default 30), sorted by nextDue. */
+export function selectUpcomingBills(days = 30): RecurringBill[] {
+  const now = new Date()
+  now.setHours(0, 0, 0, 0)
+  const cutoff = new Date(now.getTime() + days * 86_400_000)
+  return state.recurringBills
+    .filter((b) => {
+      const d = new Date(b.nextDue)
+      return !isNaN(d.getTime()) && d >= now && d <= cutoff
+    })
+    .sort((a, b) => (a.nextDue < b.nextDue ? -1 : a.nextDue > b.nextDue ? 1 : 0))
+}
+
+/** Sum of all recurring bill amounts (not filtered by due date). */
+export function selectTotalRecurring(): number {
+  return round(state.recurringBills.reduce((sum, b) => sum + b.amount, 0))
+}
+
+/** All one-off expenses, newest first. */
+export function selectExpenses(): Expense[] {
+  return [...state.expenses].sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0))
+}
+
+/** Sum of all one-off expense amounts. */
+export function selectTotalExpenses(): number {
+  return round(state.expenses.reduce((sum, e) => sum + e.amount, 0))
+}
+
+function round(n: number): number {
+  return Math.round((Number(n) || 0) * 100) / 100
+}
+
+function nextDueAfter(due: string, frequency: BillFrequency): string {
+  const d = new Date(due + 'T12:00:00Z') // noon UTC to avoid timezone/date-edge issues
+  switch (frequency) {
+    case 'weekly': d.setUTCDate(d.getUTCDate() + 7); break
+    case 'monthly': d.setUTCMonth(d.getUTCMonth() + 1); break
+    case 'quarterly': d.setUTCMonth(d.getUTCMonth() + 3); break
+    case 'yearly': d.setUTCFullYear(d.getUTCFullYear() + 1); break
+  }
+  const y = d.getUTCFullYear()
+  const m = String(d.getUTCMonth() + 1).padStart(2, '0')
+  const day = String(d.getUTCDate()).padStart(2, '0')
+  return `${y}-${m}-${day}`
+}
+
+export function addRecurringBill(bill: Omit<RecurringBill, 'id'>): void {
+  const entry: RecurringBill = { ...bill, id: uid() }
+  state.recurringBills.push(entry)
+  commit()
+}
+
+export function markBillPaid(id: string): void {
+  const bill = state.recurringBills.find((b) => b.id === id)
+  if (!bill) return
+  bill.paid = true
+  bill.nextDue = nextDueAfter(bill.nextDue, bill.frequency)
+  commit()
+}
+
+export function editRecurringBill(id: string, patch: Partial<Omit<RecurringBill, 'id'>>): void {
+  const bill = state.recurringBills.find((b) => b.id === id)
+  if (!bill) return
+  Object.assign(bill, patch)
+  commit()
+}
+
+export function updateNextDue(id: string, nextDue: string): void {
+  const bill = state.recurringBills.find((b) => b.id === id)
+  if (!bill) return
+  bill.nextDue = nextDue
+  commit()
+}
+
+export function removeBill(id: string): void {
+  state.recurringBills = state.recurringBills.filter((b) => b.id !== id)
+  commit()
+}
+
+export function addExpense(expense: Omit<Expense, 'id'>): void {
+  const entry: Expense = { ...expense, id: uid() }
+  state.expenses.push(entry)
+  commit()
+}
+
+export function editExpense(id: string, patch: Partial<Omit<Expense, 'id'>>): void {
+  const expense = state.expenses.find((e) => e.id === id)
+  if (!expense) return
+  Object.assign(expense, patch)
+  commit()
+}
+
+export function removeExpense(id: string): void {
+  state.expenses = state.expenses.filter((e) => e.id !== id)
+  commit()
+}
 
 
 export function s(): State {
