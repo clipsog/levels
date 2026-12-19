@@ -23,13 +23,15 @@ type AssetPieChartProps = {
  * selectNetWorthBreakdown in src/calc.ts. The total is computed with
  * getNetWorthTotal so it always matches the line graph's latest point.
  * The chart re-renders on every breakdown change (debounced to at most once
- * per second) so it always reflects real-time net-worth values. */
+ * per second) so it always reflects real-time net-worth values.
+ *
+ * Layout: vertical flex stack — chart canvas on top, legend below. Legend is
+ * always visible (no dropdown) so it never gets cut off. */
 export function AssetPieChart({ breakdown, total }: AssetPieChartProps) {
   const containerRef = useRef<HTMLDivElement>(null)
   const chartRef = useRef<echarts.ECharts | null>(null)
   const [initialized, setInitialized] = useState(false)
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const [legendOpen, setLegendOpen] = useState(false)
 
   const positiveBreakdown = breakdown.filter((s) => s.value > 0)
   const denom = positiveBreakdown.reduce((sum, s) => sum + s.value, 0)
@@ -54,7 +56,7 @@ export function AssetPieChart({ breakdown, total }: AssetPieChartProps) {
         },
       },
       legend: {
-        show: false, // Legend is rendered in HTML alongside the chart
+        show: false, // Legend is rendered in HTML below the chart
       },
       series: [
         {
@@ -138,9 +140,9 @@ export function AssetPieChart({ breakdown, total }: AssetPieChartProps) {
   }, [positiveBreakdown, total, initialized, options])
 
   return (
-    <Card className="ob-card-surface overflow-hidden flex flex-col lg:flex-row">
-      {/* Chart canvas: flex: 1 1 0 */}
-      <div className="flex-1 min-w-0 lg:min-w-[280px]">
+    <Card className="ob-card-surface overflow-hidden flex flex-col">
+      {/* Chart canvas on top */}
+      <div className="flex-1 min-w-0">
         <CardHeader className="px-5 pt-4 pb-3 flex flex-row items-center justify-between gap-3">
           <div className="flex items-center gap-2 min-w-0">
             <CardTitle className="text-sm font-medium text-foreground">Asset allocation</CardTitle>
@@ -156,20 +158,20 @@ export function AssetPieChart({ breakdown, total }: AssetPieChartProps) {
         </CardContent>
       </div>
 
-      {/* Legend on the right (desktop) */}
-      {!legendOpen && positiveBreakdown.length > 0 && (
-        <div className="hidden lg:flex flex-col gap-1 w-[150px] shrink-0 border-l border-white/[0.07]">
-          <CardHeader className="px-4 py-2 border-b border-white/[0.07]">
+      {/* Legend below the chart */}
+      {positiveBreakdown.length > 0 && (
+        <div className="border-t border-white/[0.07] px-5 py-3">
+          <CardHeader className="px-0 py-0 border-0">
             <CardTitle className="text-xs font-medium text-muted-foreground">Legend</CardTitle>
           </CardHeader>
-          <CardContent className="px-4 pb-3 space-y-1.5">
+          <CardContent className="px-0 pb-0 space-y-1">
             {positiveBreakdown.map((s, i) => {
               const color = s.color || PALETTE[i % PALETTE.length]
               const pct = denom > 0 ? ((s.value / denom) * 100).toFixed(1) : '0'
               return (
                 <div key={s.name} className="flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-white/[0.04] cursor-default group">
                   <span className="grid place-items-center size-2 rounded-sm shrink-0" style={{ backgroundColor: color }} />
-                  <span className="text-xs truncate">{s.name}</span>
+                  <span className="text-xs">{s.name}</span>
                   <span className="ml-auto text-right tabular-nums text-xs">
                     {privacyMode() ? '••••' : <MaskedValue value={s.value} />}
                     <span className="text-[0.65rem] text-white/60 ml-1">({pct}%)</span>
@@ -178,52 +180,6 @@ export function AssetPieChart({ breakdown, total }: AssetPieChartProps) {
               )
             })}
           </CardContent>
-        </div>
-      )}
-
-      {/* Mobile: legend as dropdown below chart */}
-      {legendOpen && positiveBreakdown.length > 0 && (
-        <div className="lg:hidden px-5 py-3 border-t border-white/[0.07]">
-          <div className="flex items-center justify-between mb-2">
-            <span className="text-xs font-medium text-muted-foreground">Legend</span>
-            <button
-              type="button"
-              onClick={() => setLegendOpen(false)}
-              className="text-xs text-[#4c9bff] hover:text-[#4c9bff]/80"
-            >
-              Close
-            </button>
-          </div>
-          <div className="space-y-1">
-            {positiveBreakdown.map((s, i) => {
-              const color = s.color || PALETTE[i % PALETTE.length]
-              const pct = denom > 0 ? ((s.value / denom) * 100).toFixed(1) : '0'
-              return (
-                <div key={s.name} className="flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-white/[0.04] cursor-default group">
-                  <span className="grid place-items-center size-2 rounded-sm shrink-0" style={{ backgroundColor: color }} />
-                  <span className="text-xs truncate">{s.name}</span>
-                  <span className="ml-auto text-right tabular-nums text-xs">
-                    {privacyMode() ? '••••' : <MaskedValue value={s.value} />}
-                    <span className="text-[0.65rem] text-white/60 ml-1">({pct}%)</span>
-                  </span>
-                </div>
-              )
-            })}
-          </div>
-        </div>
-      )}
-
-      {/* Mobile legend toggle button */}
-      {positiveBreakdown.length > 0 && (
-        <div className="lg:hidden px-5 py-2 border-t border-white/[0.07] flex items-center justify-between">
-          <button
-            type="button"
-            onClick={() => setLegendOpen(true)}
-            className="flex items-center gap-1.5 text-xs font-medium text-[#4c9bff] hover:text-[#4c9bff]/80"
-          >
-            <span className="size-3.5">▾</span>
-            <span>Legend ({positiveBreakdown.length})</span>
-          </button>
         </div>
       )}
     </Card>

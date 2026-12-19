@@ -34,7 +34,7 @@ export function AccountSummaryCards({ categories }: AccountSummaryCardsProps) {
                 <ul className="space-y-1.5">
                   {accounts.map((a) => (
                     <li key={a.name} className="flex items-center justify-between px-2 py-1 rounded-lg hover:bg-white/[0.03]">
-                      <span className="text-xs truncate">{a.name}</span>
+                      <span className="text-xs">{a.name}</span>
                       <span className={`text-right tabular-nums text-xs font-medium ${a.balance >= 0 ? 'text-white/90' : 'text-[#f07a6a]'}`}>
                         {privacyMode() ? '••••' : <MaskedValue value={a.balance} />}
                       </span>
