@@ -3,7 +3,9 @@ import { ArrowDownLeft, ArrowRight, ArrowUpRight, Landmark, Plus, RefreshCw } fr
 import { motion } from 'motion/react'
 import { syncPlaid } from '@/banks'
 import { buildNetWorthSeries, type NetWorthPoint, selectLiveNetWorthHistory } from '@/banks'
-import { getNetWorthTotal, selectNetWorthBreakdown, selectCashAccounts, selectInvestmentAccounts, selectDebtAccounts, selectCryptoAccounts } from '@/calc'
+import { aggregateBalances } from '@/utils/aggregateBalances'
+import { round } from '@/format'
+import { selectCashAccounts, selectInvestmentAccounts, selectDebtAccounts, selectCryptoAccounts } from '@/calc'
 import { Badge } from '@/components/obsidian/badge'
 import { Button } from '@/components/obsidian/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/obsidian/card'
@@ -117,7 +119,23 @@ export function DashboardView({ onOpenAccounts, onManageConnections }: Dashboard
     }
   }, [nwPoints, l, cashTotal, debtTotal, quotes])
 
-  const breakdown = useMemo(() => selectNetWorthBreakdown(s()), [s()])
+  // Live investments value using the same inputs as the graph chart
+  // (selectLiveNetWorthHistory in src/banks.ts), so both charts share one source.
+  const liveInvestments = useMemo(() => {
+    let inv = 0
+    for (const h of (l?.holdings ?? []).filter((h) => h.ticker && h.qty > 0)) {
+      const q = quotes.get(h.ticker)
+      if (q && Number.isFinite(q.currentPrice)) inv += h.qty * q.currentPrice
+    }
+    return round(inv)
+  }, [l, quotes])
+
+  const aggregated = useMemo(() => aggregateBalances({
+    cash: cashTotal,
+    investments: liveInvestments,
+    debt: debtTotal,
+    crypto: round(s().bitcoin.wallets.reduce((sum, w) => sum + (w.snapshot?.balance.total ?? 0), 0)),
+  }), [cashTotal, liveInvestments, debtTotal, s()])
 
   const accountCategories = useMemo(() => ({
     Cash: selectCashAccounts(s()),
@@ -184,6 +202,7 @@ export function DashboardView({ onOpenAccounts, onManageConnections }: Dashboard
                 range={nwRange}
                 rangeLabel={nwRangeLabel}
                 currency={currency}
+                total={aggregated.total}
                 onRangeChange={setNwRange}
                 onRefresh={refreshQuotes}
                 refreshing={quotesLoading}
@@ -209,11 +228,13 @@ export function DashboardView({ onOpenAccounts, onManageConnections }: Dashboard
           <Card className="ob-card-surface">
             <CardContent className="px-5 pb-4">
               <AssetPieChart
-                breakdown={Object.entries(breakdown).map(([name, value]) => ({
-                  name,
-                  value,
-                }))}
-                total={getNetWorthTotal(breakdown)}
+                breakdown={[
+                  { name: 'Cash', value: aggregated.Cash },
+                  { name: 'Investments', value: aggregated.Investments },
+                  { name: 'Debt', value: aggregated.Debt },
+                  { name: 'Crypto', value: aggregated.Crypto },
+                ]}
+                total={aggregated.total}
                 subCategories={new Map(
                   Object.entries(accountCategories).map(([cat, accounts]) => [
                     cat,

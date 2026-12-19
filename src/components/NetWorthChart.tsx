@@ -34,12 +34,13 @@ type NetWorthChartProps = {
   range: string
   rangeLabel: string
   currency: string
+  total?: number
   onRangeChange?: (range: string) => void
   onRefresh?: () => void
   refreshing?: boolean
 }
 
-export function NetWorthChart({ points, range, rangeLabel, currency, onRangeChange, onRefresh, refreshing }: NetWorthChartProps) {
+export function NetWorthChart({ points, range, rangeLabel, currency, total, onRangeChange, onRefresh, refreshing }: NetWorthChartProps) {
   const containerRef = useRef<HTMLDivElement>(null)
   const chartRef = useRef<any>(null)
   const seriesRef = useRef<any>(null)
@@ -190,7 +191,7 @@ export function NetWorthChart({ points, range, rangeLabel, currency, onRangeChan
         <div className="flex flex-col gap-1">
           <div className="flex items-baseline justify-between gap-1.5">
             <div className="flex items-baseline gap-1.5">
-              <span className="text-3xl font-semibold tracking-[-0.02em] text-foreground tabular-nums"><MaskedValue value={active.netWorth} /></span>
+              <span className="text-3xl font-semibold tracking-[-0.02em] text-foreground tabular-nums"><MaskedValue value={total ?? active.netWorth} /></span>
               <span className="text-xs text-muted-foreground">{currency}</span>
             </div>
             {onRefresh && (
